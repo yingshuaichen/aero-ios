@@ -110,6 +110,19 @@ func TestPool_MultiTabFanOut_LateJoinReceivesCachedGOPAndAudio(t *testing.T) {
 		t.Fatal("timed out waiting for upstream start")
 	}
 
+	// Wait until AttachViewer has registered v1 into ds.viewers before pushing
+	// uncached frames (AudioPacket), preventing a race on slower CI runners.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if st, ok := pool.Stats("UDID-001"); ok && st.Viewers == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for v1 viewer registration")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
 	// Push ScreenMeta + H.264 VideoConfig + 48kHz AudioConfig + Keyframe + PFrame + AudioPacket
 	_ = up.SendBinaryFrame(context.Background(), protocol.EncodeScreenMetaFrame(1, protocol.ScreenMeta{CodedWidth: 720, CodedHeight: 1560, PhysicalWidth: 1179, PhysicalHeight: 2556}))
 	_ = up.SendBinaryFrame(context.Background(), protocol.EncodeVideoFrame(protocol.FrameVideoConfig, 0, 2, []byte{0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28}))
