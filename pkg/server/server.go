@@ -113,6 +113,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/devices/{serial}/wda/launch", s.handleLaunchWDA)
 	s.mux.HandleFunc("GET /api/v1/devices/{serial}/crashes", s.handleListCrashes)
 	s.mux.HandleFunc("GET /api/v1/devices/{serial}/crashes/{name}", s.handleReadCrash)
+	s.mux.HandleFunc("GET /api/v1/devices/{serial}/webviews", s.handleListWebViews)
+	s.mux.HandleFunc("POST /api/v1/devices/{serial}/webviews/eval", s.handleEvalWebView)
 	s.mux.HandleFunc("GET /api/v1/devices/{serial}/stream", s.handleDeviceStreamWS)
 	s.mux.Handle("POST /api/v1/mcp", s.mcpSrv)
 
@@ -296,6 +298,35 @@ func (s *Server) handleReadCrash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "content": content})
+}
+
+func (s *Server) handleListWebViews(w http.ResponseWriter, r *http.Request) {
+	serial := r.PathValue("serial")
+	targets, err := s.mgr.ListWebViews(r.Context(), serial, r.URL.Query().Get("proxyUrl"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"webviews": targets, "count": len(targets)})
+}
+
+func (s *Server) handleEvalWebView(w http.ResponseWriter, r *http.Request) {
+	serial := r.PathValue("serial")
+	var body struct {
+		TargetID   string `json:"targetId"`
+		Expression string `json:"expression"`
+		ProxyURL   string `json:"proxyUrl"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	res, err := s.mgr.EvalWebViewJS(r.Context(), serial, body.ProxyURL, body.TargetID, body.Expression)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleDeviceStreamWS(w http.ResponseWriter, r *http.Request) {

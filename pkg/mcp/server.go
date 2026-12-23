@@ -42,6 +42,8 @@ type Backend interface {
 	PullFile(ctx context.Context, serial, remotePath string) ([]byte, error)
 	ListCrashes(ctx context.Context, serial string, maxItems int) ([]ios.CrashReportSummary, error)
 	ReadCrash(ctx context.Context, serial, name string) (string, error)
+	ListWebViews(ctx context.Context, serial, proxyURL string) ([]protocol.WebViewTarget, error)
+	EvalWebViewJS(ctx context.Context, serial, proxyURL, targetID, expression string) (protocol.WebViewEvalResult, error)
 	WDAStatus(ctx context.Context, serial string) (protocol.IOSWDAStatus, error)
 	LaunchWDA(ctx context.Context, pl protocol.IOSWDALaunchPayload) (protocol.IOSWDALaunchResult, error)
 	Doctor(ctx context.Context) []ios.DoctorReportItem
@@ -518,6 +520,25 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		}
 		return jsonToolResult(map[string]any{"name": name, "content": content})
 
+	case "list_webviews":
+		targets, err := s.backend.ListWebViews(ctx, serial, strArg(args, "proxyUrl"))
+		if err != nil {
+			return errToolResult(err.Error())
+		}
+		return jsonToolResult(map[string]any{"webviews": targets, "count": len(targets)})
+
+	case "eval_webview_js":
+		targetID := strArg(args, "targetId")
+		expr := strArg(args, "expression")
+		if targetID == "" || expr == "" {
+			return errToolResult("targetId and expression are required")
+		}
+		res, err := s.backend.EvalWebViewJS(ctx, serial, strArg(args, "proxyUrl"), targetID, expr)
+		if err != nil {
+			return errToolResult(err.Error())
+		}
+		return jsonToolResult(res)
+
 	case "launch_wda":
 		res, err := s.backend.LaunchWDA(ctx, protocol.IOSWDALaunchPayload{
 			Serial:      serial,
@@ -744,6 +765,31 @@ func buildToolCatalog() []ToolDefinition {
 					"name":   map[string]any{"type": "string"},
 				},
 				"required": []string{"name"},
+			},
+		},
+		{
+			Name:        "list_webviews",
+			Description: "List inspectable Safari / WKWebView H5 pages on iOS via WebKit Debug Proxy.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"serial":   serialProp,
+					"proxyUrl": map[string]any{"type": "string", "description": "Optional ios_webkit_debug_proxy URL (default http://127.0.0.1:9222)"},
+				},
+			},
+		},
+		{
+			Name:        "eval_webview_js",
+			Description: "Evaluate JavaScript inside an inspectable iOS WKWebView / Safari target.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"serial":     serialProp,
+					"targetId":   map[string]any{"type": "string"},
+					"expression": map[string]any{"type": "string"},
+					"proxyUrl":   map[string]any{"type": "string"},
+				},
+				"required": []string{"targetId", "expression"},
 			},
 		},
 		{

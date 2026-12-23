@@ -22,8 +22,8 @@ import (
 	"github.com/yingshuaichen/aero-ios/pkg/server"
 )
 
-// version can be overridden at build time via -ldflags "-X main.version=0.1.0".
-var version = "0.1.0"
+// version can be overridden at build time via -ldflags "-X main.version=0.3.0".
+var version = "0.3.0"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -72,6 +72,8 @@ func run(args []string) int {
 		return runCrashes(ctx, rest)
 	case "file", "files":
 		return runFile(ctx, rest)
+	case "webview", "webviews":
+		return runWebView(ctx, rest)
 	case "skill":
 		return runSkill(rest)
 	case "wda":
@@ -659,6 +661,44 @@ func runFile(ctx context.Context, args []string) int {
 	}
 }
 
+func runWebView(ctx context.Context, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: aero-ios webview <list|eval> [--serial UDID] [--proxy http://127.0.0.1:9222] [targetId] [expression]")
+		return 2
+	}
+	sub := strings.ToLower(args[0])
+	fs := flag.NewFlagSet("aero-ios webview "+sub, flag.ContinueOnError)
+	serial := fs.String("serial", "", "Device UDID")
+	proxy := fs.String("proxy", "", "Optional ios_webkit_debug_proxy URL")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	mgr := ios.NewManager(ios.ManagerConfig{EnableCMIO: runtime.GOOS == "darwin"})
+	switch sub {
+	case "list", "ls":
+		list, err := mgr.ListWebViews(ctx, *serial, *proxy)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "aero-ios webview list: %v\n", err)
+			return 1
+		}
+		return printJSON(map[string]any{"webviews": list, "count": len(list)})
+	case "eval":
+		if fs.NArg() < 2 {
+			fmt.Fprintln(os.Stderr, "usage: aero-ios webview eval [--serial UDID] <targetId> <jsExpression>")
+			return 2
+		}
+		res, err := mgr.EvalWebViewJS(ctx, *serial, *proxy, fs.Arg(0), strings.Join(fs.Args()[1:], " "))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "aero-ios webview eval: %v\n", err)
+			return 1
+		}
+		return printJSON(res)
+	default:
+		fmt.Fprintf(os.Stderr, "aero-ios webview: unknown subcommand %q\n", sub)
+		return 2
+	}
+}
+
 func runWDA(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: aero-ios wda <status|up> [--serial UDID] [--project /path/to/WebDriverAgent.xcodeproj]")
@@ -723,9 +763,10 @@ func printUsage() {
 	fmt.Printf(`aero-ios %s — Pure-Go iOS 15–27+ CLI, 60fps H.264 + 48kHz Audio Remote Pool, Go SDK & MCP Server
 
 Usage:
-  aero-ios up [--listen 127.0.0.1:8787] [--no-open]   Start 60fps WebCodecs + 48kHz Audio Remote UI, Multi-Tab Pool & HTTP MCP
-  aero-ios mcp                                        Run headless stdio MCP Server (Codex / Claude Code / Antigravity)
+  aero-ios up [--listen 127.0.0.1:8787] [--no-open]   Start 60fps WebCodecs + 48kHz Audio Remote UI, Multi-Tab Pool, Grid Wall & HTTP MCP
+  aero-ios mcp [--server URL] [--direct]              Run stdio MCP Server (auto-shares running 'aero-ios up' pool or runs headless)
   aero-ios mcp install --client <codex|claude-code|antigravity|cursor|trae|print>
+  aero-ios skill install --target <codex|claude-code|antigravity|cursor|trae|dir>
   aero-ios devices [--json]                           List attached iOS physical devices & booted Xcode Simulators
   aero-ios doctor [--json]                            Check usbmuxd, CoreMediaIO helper, xcrun & online devices
   aero-ios status [--serial UDID]                     Inspect active zero-WDA / CoreDevice / CMIO / WDA engine status
@@ -737,7 +778,9 @@ Usage:
   aero-ios key [--serial UDID] <home|volume_up|volume_down|lock>
   aero-ios app <list|install|launch|stop|uninstall>
   aero-ios logs [--serial UDID] [--lines 100]
-  aero-ios file <ls|push>
+  aero-ios crashes <list|read> [--serial UDID] [name.ips]
+  aero-ios file <ls|push|pull>
+  aero-ios webview <list|eval> [--serial UDID]
   aero-ios wda <status|up>
   aero-ios version
 `, version)

@@ -9,7 +9,7 @@
 [![Go](https://img.shields.io/badge/Go-1.24%2B%20Zero--CGO-00ADD8?logo=go&logoColor=white)](#快速上手)
 [![Platforms](https://img.shields.io/badge/iOS-15--27%2B%20%26%20Simulators-18181b?logo=apple&logoColor=white)](#5-阶-ios-能力路由矩阵)
 [![Streaming](https://img.shields.io/badge/Stream-60fps%20H.264%20%2B%2048kHz%20Audio-2563eb)](#60fps-h264--48khz-音频多标签-web-远控台)
-[![MCP & CLI](https://img.shields.io/badge/AI%20%26%20CLI-18%20MCP%20Tools%20%2B%20SDK-16a34a)](#2-一行接入-ai-编程工具codex--claude-code--antigravity)
+[![MCP & CLI](https://img.shields.io/badge/AI%20%26%20CLI-23%20MCP%20Tools%20%2B%20SDK-16a34a)](#2-一行接入-ai-编程工具codex--claude-code--antigravity)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-6366f1)](./LICENSE)
 
 [**`English`**](./README.md) | **`简体中文`**
@@ -59,13 +59,20 @@
 
 ## 快速上手
 
-### 1. 编译单文件二进制
+### 1. 一行安装或源码编译
+
+```bash
+# macOS & Linux（内置 SHA-256 校验，macOS 自动一并安装 60fps CoreMediaIO 通用助手）
+curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aero-ios/main/scripts/install.sh | sh
+```
+
+或从源码编译：
 
 ```bash
 git clone https://github.com/yingshuaichen/aero-ios.git
 cd aero-ios
 
-# 编译零 CGO 纯 Go 单文件（约 8.3 MB）
+# 编译零 CGO 纯 Go 单文件（约 8.4 MB）
 make build
 
 # （macOS 推荐）编译 arm64 + x86_64 通用 CoreMediaIO 60fps H.264 + 48kHz 音频采集助手
@@ -74,12 +81,15 @@ make build
 
 ### 2. 一行接入 AI 编程工具（Codex / Claude Code / Antigravity）
 
-`aero-ios mcp` 支持无头 `stdio` 直接操控真机与模拟器，无需预先启动后台服务：
+`aero-ios mcp` 会自动探测本机是否正在运行 `aero-ios up`——**有则透明复用共享 USB/流池（边在浏览器 60fps 围观 AI 操作边避免 USB 抢占）**，没有则无缝无头直连真机与模拟器：
 
 ```bash
-./bin/aero-ios mcp install --client codex
-./bin/aero-ios mcp install --client claude-code
-./bin/aero-ios mcp install --client antigravity
+aero-ios mcp install --client codex
+aero-ios mcp install --client claude-code
+aero-ios mcp install --client antigravity
+
+# 安装官方 SKILL.md，让 AI 掌握 #E1 编号与防弹窗误触规范
+aero-ios skill install --target codex
 ```
 
 也可直接粘贴到任意 MCP 客户端 JSON 配置中：
@@ -105,7 +115,12 @@ make build
 ./bin/aero-ios tap --snapshot snap_xxx #E1    # 带防弹窗误触护栏的精准点击
 ./bin/aero-ios app install ./Demo.ipa         # 装包 / 启停 / 卸载
 ./bin/aero-ios logs --lines 100               # 拉取实时 syslog
+./bin/aero-ios crashes list                   # 列出设备 .ips / .crash 崩溃报告
+./bin/aero-ios crashes read MyApp.ips         # 读取崩溃堆栈原文
 ./bin/aero-ios file ls /                      # 浏览 AFC 媒体文件
+./bin/aero-ios file pull /DCIM/a.jpg ./a.jpg  # 拉取真机文件到本地
+./bin/aero-ios webview list                   # 列出 Safari / WKWebView H5 页面
+./bin/aero-ios webview eval page-1 "document.title"
 ```
 
 ### 4. 作为纯 Go SDK 引入
@@ -147,7 +162,7 @@ func main() {
 
 ---
 
-## 内置 MCP 工具清单（18 个）
+## 内置 MCP 工具清单（23 个）
 
 | 分类 | 工具名 |
 | :--- | :--- |
@@ -155,7 +170,10 @@ func main() {
 | **屏幕与控件树（2）** | `dump_ui_hierarchy`（`#E1..#En` + `snapshotId`）、`capture_screenshot` |
 | **交互操作（5）** | `tap`（支持 `#E1` + `expectedSnapshotId` 防误触或坐标）、`long_press`、`swipe`、`input_text`、`press_key` |
 | **应用管理（5）** | `list_apps`、`install_app`、`launch_app`、`terminate_app`、`uninstall_app` |
-| **日志、文件与 WDA（3）** | `read_device_logs`、`list_files`、`launch_wda` |
+| **崩溃、日志、文件与 WDA（6）** | `read_device_logs`、`list_crashes`、`read_crash`、`list_files`、`pull_file`、`launch_wda` |
+| **WebKit / H5 检视（2）** | `list_webviews`、`eval_webview_js` |
+
+> **¥20 硬件实现任意 iOS 13.4–27+ 免签名零越狱物理触控**：参见开源固件 [`firmware/esp32-s3-hid/`](./firmware/esp32-s3-hid/)（实现 `aerotest-hid/1` NDJSON 协议），与 `aero-ios` CoreMediaIO 60fps 投屏配合即可免 WDA 完整远控。
 
 ---
 

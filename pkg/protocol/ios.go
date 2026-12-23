@@ -232,6 +232,24 @@ type DeviceFileEntry struct {
 	ModTime   string `json:"modTime,omitempty"`
 }
 
+type WebViewTarget struct {
+	ID                   string `json:"id"`
+	SocketName           string `json:"socketName"`
+	PackageName          string `json:"packageName,omitempty"`
+	Type                 string `json:"type"`
+	Title                string `json:"title"`
+	URL                  string `json:"url"`
+	DevToolsFrontendURL  string `json:"devtoolsFrontendUrl,omitempty"`
+	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl,omitempty"`
+	Inspectable          bool   `json:"inspectable"`
+}
+
+type WebViewEvalResult struct {
+	Result  string `json:"result"`
+	Type    string `json:"type,omitempty"`
+	IsError bool   `json:"isError"`
+}
+
 type AutomationActionPayload struct {
 	Serial     string `json:"serial"`
 	Action     string `json:"action"`

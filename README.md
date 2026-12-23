@@ -9,7 +9,7 @@
 [![Go](https://img.shields.io/badge/Go-1.24%2B%20Zero--CGO-00ADD8?logo=go&logoColor=white)](#quick-start)
 [![Platforms](https://img.shields.io/badge/iOS-15--27%2B%20%26%20Simulators-18181b?logo=apple&logoColor=white)](#5-tier-ios-capability-matrix)
 [![Streaming](https://img.shields.io/badge/Stream-60fps%20H.264%20%2B%2048kHz%20Audio-2563eb)](#60fps-h264--48khz-audio-multi-tab-web-remote)
-[![MCP & CLI](https://img.shields.io/badge/AI%20%26%20CLI-18%20MCP%20Tools%20%2B%20SDK-16a34a)](#connect-ai-coding-agents-codex--claude-code--antigravity)
+[![MCP & CLI](https://img.shields.io/badge/AI%20%26%20CLI-23%20MCP%20Tools%20%2B%20SDK-16a34a)](#2-connect-ai-coding-agents-codex--claude-code--antigravity)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-6366f1)](./LICENSE)
 
 **`English`** | [**`简体中文`**](./README.zh-CN.md)
@@ -59,13 +59,20 @@ Launch the embedded WebCodecs studio with a single command — open multiple tab
 
 ## Quick Start
 
-### 1. Build from Source
+### 1. One-Line Install or Build from Source
+
+```bash
+# macOS & Linux (auto-installs universal macOS 60fps CoreMediaIO helper with SHA-256 verification)
+curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aero-ios/main/scripts/install.sh | sh
+```
+
+Or build from source:
 
 ```bash
 git clone https://github.com/yingshuaichen/aero-ios.git
 cd aero-ios
 
-# Build single zero-CGO Go binary (~8.3 MB)
+# Build single zero-CGO Go binary (~8.4 MB)
 make build
 
 # (macOS recommended) Build universal arm64 + x86_64 CoreMediaIO 60fps H.264 + 48kHz audio helper
@@ -74,13 +81,16 @@ make build
 
 ### 2. Connect AI Coding Agents (`Codex` / `Claude Code` / `Antigravity`)
 
-`aero-ios mcp` runs headless over `stdio` with zero external runtime:
+`aero-ios mcp` automatically attaches to a running `aero-ios up` instance (sharing the live USB/CoreMediaIO stream pool so you watch AI live at 60fps with zero USB contention), or runs headless directly when no web server is active:
 
 ```bash
 # Auto-backup existing config and register aero-ios MCP
-./bin/aero-ios mcp install --client codex
-./bin/aero-ios mcp install --client claude-code
-./bin/aero-ios mcp install --client antigravity
+aero-ios mcp install --client codex
+aero-ios mcp install --client claude-code
+aero-ios mcp install --client antigravity
+
+# Install the official SKILL.md so your agent masters #E1 refs & STALE_SNAPSHOT popup guard
+aero-ios skill install --target codex
 ```
 
 Or add manually to your MCP client JSON:
@@ -112,11 +122,16 @@ Or add manually to your MCP client JSON:
 ./bin/aero-ios ui-tree --json
 ./bin/aero-ios tap --snapshot snap_xxxxxxxx #E1
 
-# App lifecycle, syslog & AFC media files
+# App lifecycle, syslog, .ips crash reports, AFC files & WebKit H5
 ./bin/aero-ios app install ./Demo.ipa
 ./bin/aero-ios app launch com.example.demo
 ./bin/aero-ios logs --lines 100
+./bin/aero-ios crashes list
+./bin/aero-ios crashes read MyApp-2026-12-23.ips
 ./bin/aero-ios file ls /
+./bin/aero-ios file pull /DCIM/100APPLE/IMG_0001.JPG ./out.jpg
+./bin/aero-ios webview list
+./bin/aero-ios webview eval page-1 "document.title"
 ```
 
 ### 4. Use as a Pure-Go SDK
@@ -158,7 +173,7 @@ func main() {
 
 ---
 
-## Built-In MCP Tools (18 Tools)
+## Built-In MCP Tools (23 Tools)
 
 | Category | Tools |
 | :--- | :--- |
@@ -166,7 +181,10 @@ func main() {
 | **Observation (2)** | `dump_ui_hierarchy` (`#E1..#En` + `snapshotId`), `capture_screenshot` |
 | **Interaction (5)** | `tap` (by `#E1` ref + `expectedSnapshotId` guard or `x, y`), `long_press`, `swipe`, `input_text`, `press_key` |
 | **App Lifecycle (5)** | `list_apps`, `install_app`, `launch_app`, `terminate_app`, `uninstall_app` |
-| **Logs, Files &amp; WDA (3)** | `read_device_logs`, `list_files`, `launch_wda` |
+| **Diagnostics &amp; Files (6)** | `read_device_logs`, `list_crashes`, `read_crash`, `list_files`, `pull_file`, `launch_wda` |
+| **WebKit / H5 Inspection (2)** | `list_webviews`, `eval_webview_js` |
+
+> **Zero-Signing Hardware Touch on Any iOS 13.4–27+ Device**: See [`firmware/esp32-s3-hid/`](./firmware/esp32-s3-hid/) for our open-source \$3 ESP32-S3 USB-HID firmware (`aerotest-hid/1` NDJSON protocol) that pairs with `aero-ios` for zero-WDA, zero-jailbreak physical control.
 
 ---
 

@@ -1,5 +1,5 @@
 BINARY := bin/aero-ios
-VERSION ?= 0.1.0
+VERSION ?= 0.3.0
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
 .PHONY: all build build-cmio test test-race clean

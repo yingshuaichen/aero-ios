@@ -80,6 +80,12 @@ func (f *fakeBackend) ListCrashes(ctx context.Context, serial string, maxItems i
 func (f *fakeBackend) ReadCrash(ctx context.Context, serial, name string) (string, error) {
 	return `{"bug_type":"309","app_name":"Demo"}`, nil
 }
+func (f *fakeBackend) ListWebViews(ctx context.Context, serial, proxyURL string) ([]protocol.WebViewTarget, error) {
+	return []protocol.WebViewTarget{{ID: "page-1", Title: "H5 Checkout", URL: "https://example.com"}}, nil
+}
+func (f *fakeBackend) EvalWebViewJS(ctx context.Context, serial, proxyURL, targetID, expression string) (protocol.WebViewEvalResult, error) {
+	return protocol.WebViewEvalResult{Result: "H5 Checkout", Type: "string"}, nil
+}
 func (f *fakeBackend) WDAStatus(ctx context.Context, serial string) (protocol.IOSWDAStatus, error) {
 	return protocol.IOSWDAStatus{Serial: serial, Reachable: true}, nil
 }

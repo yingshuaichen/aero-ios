@@ -419,6 +419,24 @@ func (m *Manager) ReadCrash(ctx context.Context, serial, name string) (string, e
 	return m.usbmux.ReadCrashReport(ctx, dev.Serial, name, defaultMaxCrashReadBytes)
 }
 
+// ListWebViews discovers inspectable Safari / WKWebView pages on `serial` via WebKit Debug Proxy.
+func (m *Manager) ListWebViews(ctx context.Context, serial, proxyURL string) ([]protocol.WebViewTarget, error) {
+	dev, err := m.ResolveDevice(ctx, serial)
+	if err != nil {
+		return nil, err
+	}
+	return ListWebViews(ctx, dev.Serial, proxyURL)
+}
+
+// EvalWebViewJS evaluates JavaScript inside an inspectable iOS WKWebView / Safari target.
+func (m *Manager) EvalWebViewJS(ctx context.Context, serial, proxyURL, targetID, expression string) (protocol.WebViewEvalResult, error) {
+	dev, err := m.ResolveDevice(ctx, serial)
+	if err != nil {
+		return protocol.WebViewEvalResult{}, err
+	}
+	return EvalWebViewJS(ctx, dev.Serial, proxyURL, targetID, expression)
+}
+
 // WDAStatus returns WebDriverAgent & control engine status for `serial`.
 func (m *Manager) WDAStatus(ctx context.Context, serial string) (protocol.IOSWDAStatus, error) {
 	dev, err := m.ResolveDevice(ctx, serial)

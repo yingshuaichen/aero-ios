@@ -174,7 +174,7 @@ func ListCMIODevices(ctx context.Context, helperOverride string) ([]CMIODeviceIn
 	if err != nil {
 		return nil, err
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	out, err := exec.CommandContext(runCtx, binPath, "--list").Output()
