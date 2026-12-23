@@ -4,11 +4,19 @@
 
 **纯 Go 零 CGO 的 iOS 15–27+ 控制引擎：60fps H.264 + 48kHz 音频 WebCodecs 多标签远控流池、CLI、Go SDK 与内置 MCP Server**
 
-*零 Node.js · 零 Python · 零 CGO · 100% 纯离线零遥测 · AGPLv3*
+*8.3 MB 零 CGO 单二进制 · 零 Node.js · 零 Python · 100% 纯离线零遥测 · AGPLv3*
+
+[![Go](https://img.shields.io/badge/Go-1.24%2B%20Zero--CGO-00ADD8?logo=go&logoColor=white)](#快速上手)
+[![Platforms](https://img.shields.io/badge/iOS-15--27%2B%20%26%20Simulators-18181b?logo=apple&logoColor=white)](#5-阶-ios-能力路由矩阵)
+[![Streaming](https://img.shields.io/badge/Stream-60fps%20H.264%20%2B%2048kHz%20Audio-2563eb)](#60fps-h264--48khz-音频多标签-web-远控台)
+[![MCP & CLI](https://img.shields.io/badge/AI%20%26%20CLI-18%20MCP%20Tools%20%2B%20SDK-16a34a)](#2-一行接入-ai-编程工具codex--claude-code--antigravity)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-6366f1)](./LICENSE)
 
 [**`English`**](./README.md) | **`简体中文`**
 
 </div>
+
+![AI 编程工具通过 aero-ios MCP 操控真实 iPhone 实景示意](./docs/assets/01-ai-mcp-showcase.jpg)
 
 ---
 
@@ -16,8 +24,11 @@
 
 无论是日常 iOS 开发调试、CI 自动化，还是让 AI 编程助手操控真机，以往往往要同时折腾 Python 工具链、Node.js 包装层、手工隧道转发和慢吞吞的 HTTP 轮询截屏。
 
-**`aero-ios`** 把完整的纯 Go iOS 底层能力打包进一个单文件二进制，同时面向 **人类开发者、CI 流水线、Go 项目以及 AI Agent**：
+**`aero-ios`** 把完整的纯 Go iOS 底层能力打包进一个 **8.3 MB** 单文件二进制，同时面向 **人类开发者、CI 流水线、Go 项目以及 AI 编程助手**：
 
+- **AI 原生 MCP Server 与极简 `#E1` 控件树编号（`aero-ios mcp`）**
+  - 支持**无头 `stdio` 模式**直接操控连在电脑上的 iPhone 真机与 Xcode 模拟器（无需先启后台服务），也可通过 `aero-ios up` 暴露 Streamable HTTP（`/api/v1/mcp`）。
+  - 自动为屏幕交互控件分配极简编号（`#E1`、`#E2`...）与确定性页面指纹 `snapshotId`——AI 报编号即可精准点击，告别每步上传高清截图烧 Token；操作前自动核对 `expectedSnapshotId`，遇到突发系统权限弹窗或广告立刻拦截返回 `STALE_SNAPSHOT`，杜绝误触。
 - **60fps H.264 + 48kHz 音频 WebCodecs 实时远控与多标签流池（`aero-ios up`）**
   - 配套 macOS 通用 CoreMediaIO 采集助手（`tools/ios-cmio-stream`，100% 苹果公开框架），**无需安装/签名 WDA** 即可输出 **60fps VideoToolbox 硬件 H.264 + 48kHz 立体声 PCM 音频**。
   - **多标签无感流池（`pkg/streampool`）**：同一台 iPhone 同时在多个浏览器标签页打开观看时，底层只维护**一条**硬件视频流；自动缓存 `ScreenMeta` + SPS/PPS + 最新 GOP + `AudioConfig`，新开标签秒出画面不黑屏、刷新页面不触发 USB Config 4↔5 重枚举；每个观看者独立有界背压队列，慢标签自动丢过期 P 帧同时严保关键配置帧顺序。
@@ -25,12 +36,24 @@
 - **全代际 iOS 15–27+ 真机与 Xcode 模拟器引擎（`pkg/ios`）**
   - **iOS 27+ 零 WDA 原生控制**：纯 Go HTTP/2 RemoteXPC 隧道（`rsd_tunnel`）、CoreDevice `UniversalHIDClient` 与 `axAuditDaemon`（`dtx` + 二进制 plist）。
   - **iOS 17–26 自适应路由**：零 WDA CoreMediaIO 投屏与截屏、托管 WDA 启动器（`xcrun devicectl` / `xcodebuild`）、ATIA v2 原生 Agent 支持及开放 NDJSON 硬件 HID 桥（如 ESP32-S3）。
-  - **Xcode 模拟器**：纯 Go `simctl` 实时流、装包、截屏与交互控制。
   - **真机实战加固**：2GB 老机 SpringBoard 防 Jetsam OOM 路由（`/wda/accessibleSource`）、边界防滑出修复、`lockdownd` AFC EscrowBag EOF 修复。
-- **CLI + Go SDK + 原生 MCP Server 三合一（`aero-ios mcp`）**
-  - 全量支持 `--json` 的命令行工具（`devices`、`doctor`、`screenshot`、`ui-tree`、`tap`、`swipe`、`input`、`app`、`logs`、`file`、`wda`）。
-  - **`#E1..#En` 极简编号 + `snapshotId` 防弹窗误触护栏**：AI 报编号即可精准点击，操作前自动核对页面快照，突发弹窗立刻拦截返回 `STALE_SNAPSHOT`。
-  - 可直接外部 `import` 的纯 Go SDK（`pkg/ios`、`pkg/streampool`、`pkg/mcp`）。
+
+---
+
+## 60fps H.264 + 48kHz 音频多标签 Web 远控台
+
+一行命令拉起内嵌 WebCodecs 远控台，点顶栏 **`New Tab (Pool)`** 可直接打开多个浏览器标签共享同一条 USB 60fps 硬件流：
+
+```bash
+./bin/aero-ios up
+# 自动打开 http://127.0.0.1:8787
+#   - 60fps WebCodecs GPU H.264 + 48kHz 立体声 WebAudio 实时远控
+#   - 多标签流池（N 个浏览器标签共享 1 条 USB 硬件流，零重枚举、新标签秒出画面）
+#   - 右侧内置 #E1 实时控件树与悬浮框选高亮点击
+#   - 同时在 http://127.0.0.1:8787/api/v1/mcp 暴露 Streamable HTTP MCP
+```
+
+![aero-ios 60fps WebCodecs + 48kHz 音频多标签流池远控台展示](./docs/assets/02-webcodecs-multitab-remote.jpg)
 
 ---
 
@@ -42,22 +65,34 @@
 git clone https://github.com/yingshuaichen/aero-ios.git
 cd aero-ios
 
-# 编译零 CGO 纯 Go 单文件
+# 编译零 CGO 纯 Go 单文件（约 8.3 MB）
 make build
 
 # （macOS 推荐）编译 arm64 + x86_64 通用 CoreMediaIO 60fps H.264 + 48kHz 音频采集助手
 ./scripts/build-cmio-universal.sh --install
 ```
 
-### 2. 启动 60fps 多标签远控台 &amp; HTTP MCP
+### 2. 一行接入 AI 编程工具（Codex / Claude Code / Antigravity）
+
+`aero-ios mcp` 支持无头 `stdio` 直接操控真机与模拟器，无需预先启动后台服务：
 
 ```bash
-./bin/aero-ios up
-# 自动打开 http://127.0.0.1:8787
-#   - 60fps WebCodecs GPU H.264 + 48kHz WebAudio 实时远控
-#   - 点击顶栏「New Tab (Pool)」即可多标签共享同一条硬件流
-#   - 右侧内置 #E1 实时控件树与高亮点击
-#   - 同时在 http://127.0.0.1:8787/api/v1/mcp 暴露 Streamable HTTP MCP
+./bin/aero-ios mcp install --client codex
+./bin/aero-ios mcp install --client claude-code
+./bin/aero-ios mcp install --client antigravity
+```
+
+也可直接粘贴到任意 MCP 客户端 JSON 配置中：
+
+```json
+{
+  "mcpServers": {
+    "aero-ios": {
+      "command": "/path/to/aero-ios",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
 ### 3. 日常 CLI 与 CI 命令
@@ -73,14 +108,70 @@ make build
 ./bin/aero-ios file ls /                      # 浏览 AFC 媒体文件
 ```
 
-### 4. 一行接入 AI 编程工具（Codex / Claude Code / Antigravity）
+### 4. 作为纯 Go SDK 引入
 
-`aero-ios mcp` 支持无头 `stdio` 直接操控真机与模拟器，无需预先启动后台服务：
+```go
+package main
 
-```bash
-./bin/aero-ios mcp install --client codex
-./bin/aero-ios mcp install --client claude-code
-./bin/aero-ios mcp install --client antigravity
+import (
+	"context"
+	"fmt"
+
+	"github.com/yingshuaichen/aero-ios/pkg/ios"
+)
+
+func main() {
+	ctx := context.Background()
+	mgr := ios.NewManager(ios.ManagerConfig{EnableCMIO: true})
+
+	devices, _ := mgr.DiscoverDevices(ctx)
+	fmt.Println("在线 iOS 设备数:", len(devices))
+
+	tree, _ := mgr.DumpUI(ctx, "")
+	_, _ = mgr.TapRef(ctx, tree.Serial, "#E1", tree.SnapshotID)
+}
+```
+
+---
+
+## 5 阶 iOS 能力路由矩阵
+
+| 引擎层级 | 适用环境 | 画面 / 音频传输 | 触控与交互 | UI 控件树 | 是否需要签名 WDA |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Engine 0** | Xcode iOS 模拟器 | 纯 Go `simctl` 实时流 | `simctl` / `idb` | 模拟器无障碍树 | **不需要** |
+| **Engine 1** | iOS 27+ 真机（CoreDevice） | macOS CoreMediaIO 60fps H.264 + 48kHz 音频 / DVT | 纯 Go CoreDevice `UniversalHID`（HTTP/2 RemoteXPC） | 纯 Go `axAuditDaemon` | **不需要** |
+| **Engine 1B** | iOS 13.4–26 + 硬件 HID | macOS CoreMediaIO 60fps H.264 / screenshotr | 开放 NDJSON 蓝牙/USB HID 桥（`ESP32-S3`） | `axAuditDaemon` / WDA | **不需要** |
+| **Engine 2** | iOS 15–26 + ATIA v2 | CoreMediaIO 60fps H.264 或 ATIA VideoToolbox | `usbmuxd` 亚毫秒二进制触控 | ATIA / WDA | 需签名 Runner |
+| **Engine 3** | iOS 15–26 + 托管 WDA | CoreMediaIO 60fps H.264 + 48kHz 音频（或 WDA MJPEG） | 加固 W3C Actions（边界防滑出修复） | WDA（`/wda/accessibleSource` 防 OOM） | 需签名 WDA |
+| **Engine 4** | macOS 任意 USB iPhone | CoreMediaIO 60fps H.264 + 48kHz 音频实时镜像 | 只看镜像兜底 | 零 WDA 截屏 / 日志 / 装包 | **不需要** |
+
+---
+
+## 内置 MCP 工具清单（18 个）
+
+| 分类 | 工具名 |
+| :--- | :--- |
+| **发现与体检（3）** | `list_devices`、`doctor`、`get_device_status` |
+| **屏幕与控件树（2）** | `dump_ui_hierarchy`（`#E1..#En` + `snapshotId`）、`capture_screenshot` |
+| **交互操作（5）** | `tap`（支持 `#E1` + `expectedSnapshotId` 防误触或坐标）、`long_press`、`swipe`、`input_text`、`press_key` |
+| **应用管理（5）** | `list_apps`、`install_app`、`launch_app`、`terminate_app`、`uninstall_app` |
+| **日志、文件与 WDA（3）** | `read_device_logs`、`list_files`、`launch_wda` |
+
+---
+
+## 整体架构
+
+![aero-ios 整体架构：8.3 MB 纯 Go 单文件服务人类、CI 与 AI Agent](./docs/assets/03-architecture.jpg)
+
+```text
+aero-ios/
+├── cmd/aero-ios/         # 统一单文件入口（CLI + 远控服务 + 无头 MCP）
+├── pkg/protocol/         # 12 字节大端二进制媒体/控制帧协议
+├── pkg/ios/              # 纯 Go iOS 15–27+ 与模拟器 SDK（usbmuxd/RSD/DTX/axAudit/CoreDevice/CMIO/WDA/HID）
+├── pkg/streampool/       # 多标签 60fps H.264 + 48kHz 音频流池（GOP 缓存 + 单观看者有界背压）
+├── pkg/mcp/              # 内置 18 工具 iOS MCP Server（stdio + Streamable HTTP）与 IDE 一键安装
+├── pkg/server/           # REST API、多标签 WebSocket 流接口与内嵌 WebCodecs 远控台
+└── tools/ios-cmio-stream # macOS 通用 CoreMediaIO 60fps VideoToolbox H.264 + 48kHz PCM 采集助手（Swift）
 ```
 
 ---
