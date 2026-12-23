@@ -392,6 +392,33 @@ func (m *Manager) PushFile(ctx context.Context, serial, localPath, targetDir str
 	return m.usbmux.PushFile(ctx, dev.Serial, localPath, targetDir, filepath.Base(localPath))
 }
 
+// PullFile downloads a file from the device's public Media AFC container.
+func (m *Manager) PullFile(ctx context.Context, serial, remotePath string) ([]byte, error) {
+	dev, err := m.ResolveDevice(ctx, serial)
+	if err != nil {
+		return nil, err
+	}
+	return m.usbmux.PullFile(ctx, dev.Serial, remotePath, defaultMaxPullBytes)
+}
+
+// ListCrashes lists recent `.ips` / `.crash` logs stored on a physical iOS device.
+func (m *Manager) ListCrashes(ctx context.Context, serial string, maxItems int) ([]CrashReportSummary, error) {
+	dev, err := m.ResolveDevice(ctx, serial)
+	if err != nil {
+		return nil, err
+	}
+	return m.usbmux.ListCrashReports(ctx, dev.Serial, maxItems)
+}
+
+// ReadCrash reads a specific `.ips` / `.crash` log file from a physical iOS device.
+func (m *Manager) ReadCrash(ctx context.Context, serial, name string) (string, error) {
+	dev, err := m.ResolveDevice(ctx, serial)
+	if err != nil {
+		return "", err
+	}
+	return m.usbmux.ReadCrashReport(ctx, dev.Serial, name, defaultMaxCrashReadBytes)
+}
+
 // WDAStatus returns WebDriverAgent & control engine status for `serial`.
 func (m *Manager) WDAStatus(ctx context.Context, serial string) (protocol.IOSWDAStatus, error) {
 	dev, err := m.ResolveDevice(ctx, serial)

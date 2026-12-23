@@ -111,6 +111,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/devices/{serial}/apps/launch", s.handleLaunchApp)
 	s.mux.HandleFunc("POST /api/v1/devices/{serial}/apps/stop", s.handleStopApp)
 	s.mux.HandleFunc("POST /api/v1/devices/{serial}/wda/launch", s.handleLaunchWDA)
+	s.mux.HandleFunc("GET /api/v1/devices/{serial}/crashes", s.handleListCrashes)
+	s.mux.HandleFunc("GET /api/v1/devices/{serial}/crashes/{name}", s.handleReadCrash)
 	s.mux.HandleFunc("GET /api/v1/devices/{serial}/stream", s.handleDeviceStreamWS)
 	s.mux.Handle("POST /api/v1/mcp", s.mcpSrv)
 
@@ -273,6 +275,27 @@ func (s *Server) handleLaunchWDA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleListCrashes(w http.ResponseWriter, r *http.Request) {
+	serial := r.PathValue("serial")
+	list, err := s.mgr.ListCrashes(r.Context(), serial, 50)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"crashes": list, "count": len(list)})
+}
+
+func (s *Server) handleReadCrash(w http.ResponseWriter, r *http.Request) {
+	serial := r.PathValue("serial")
+	name := r.PathValue("name")
+	content, err := s.mgr.ReadCrash(r.Context(), serial, name)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "content": content})
 }
 
 func (s *Server) handleDeviceStreamWS(w http.ResponseWriter, r *http.Request) {

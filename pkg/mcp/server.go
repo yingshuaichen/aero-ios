@@ -39,6 +39,9 @@ type Backend interface {
 	DumpLogs(ctx context.Context, serial string, maxLines int, window time.Duration) ([]string, error)
 	ListFiles(ctx context.Context, serial, remoteDir string) ([]string, error)
 	PushFile(ctx context.Context, serial, localPath, targetDir string) (protocol.FilePushResult, error)
+	PullFile(ctx context.Context, serial, remotePath string) ([]byte, error)
+	ListCrashes(ctx context.Context, serial string, maxItems int) ([]ios.CrashReportSummary, error)
+	ReadCrash(ctx context.Context, serial, name string) (string, error)
 	WDAStatus(ctx context.Context, serial string) (protocol.IOSWDAStatus, error)
 	LaunchWDA(ctx context.Context, pl protocol.IOSWDALaunchPayload) (protocol.IOSWDALaunchResult, error)
 	Doctor(ctx context.Context) []ios.DoctorReportItem
@@ -481,6 +484,40 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		}
 		return jsonToolResult(map[string]any{"path": dir, "entries": entries})
 
+	case "pull_file":
+		remotePath := strArg(args, "remotePath")
+		if remotePath == "" {
+			return errToolResult("remotePath is required")
+		}
+		raw, err := s.backend.PullFile(ctx, serial, remotePath)
+		if err != nil {
+			return errToolResult(err.Error())
+		}
+		return jsonToolResult(map[string]any{
+			"remotePath": remotePath,
+			"sizeBytes":  len(raw),
+			"dataBase64": base64.StdEncoding.EncodeToString(raw),
+		})
+
+	case "list_crashes":
+		maxItems, _ := intArg(args, "maxItems")
+		list, err := s.backend.ListCrashes(ctx, serial, maxItems)
+		if err != nil {
+			return errToolResult(err.Error())
+		}
+		return jsonToolResult(map[string]any{"crashes": list, "count": len(list)})
+
+	case "read_crash":
+		name := strArg(args, "name")
+		if name == "" {
+			return errToolResult("name (crash report filename) is required")
+		}
+		content, err := s.backend.ReadCrash(ctx, serial, name)
+		if err != nil {
+			return errToolResult(err.Error())
+		}
+		return jsonToolResult(map[string]any{"name": name, "content": content})
+
 	case "launch_wda":
 		res, err := s.backend.LaunchWDA(ctx, protocol.IOSWDALaunchPayload{
 			Serial:      serial,
@@ -672,6 +709,41 @@ func buildToolCatalog() []ToolDefinition {
 					"serial": serialProp,
 					"path":   map[string]any{"type": "string"},
 				},
+			},
+		},
+		{
+			Name:        "pull_file",
+			Description: "Download a file from the iOS Media AFC container as base64.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"serial":     serialProp,
+					"remotePath": map[string]any{"type": "string"},
+				},
+				"required": []string{"remotePath"},
+			},
+		},
+		{
+			Name:        "list_crashes",
+			Description: "List recent `.ips` / `.crash` crash reports on the physical iOS device via crashreportcopymobile.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"serial":   serialProp,
+					"maxItems": map[string]any{"type": "integer"},
+				},
+			},
+		},
+		{
+			Name:        "read_crash",
+			Description: "Read the text contents of a specific `.ips` or `.crash` report from the iOS device.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"serial": serialProp,
+					"name":   map[string]any{"type": "string"},
+				},
+				"required": []string{"name"},
 			},
 		},
 		{

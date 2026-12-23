@@ -71,6 +71,15 @@ func (f *fakeBackend) ListFiles(ctx context.Context, serial, remoteDir string) (
 func (f *fakeBackend) PushFile(ctx context.Context, serial, localPath, targetDir string) (protocol.FilePushResult, error) {
 	return protocol.FilePushResult{RemotePath: targetDir + "/a.txt", SizeBytes: 4}, nil
 }
+func (f *fakeBackend) PullFile(ctx context.Context, serial, remotePath string) ([]byte, error) {
+	return []byte("file-bytes"), nil
+}
+func (f *fakeBackend) ListCrashes(ctx context.Context, serial string, maxItems int) ([]ios.CrashReportSummary, error) {
+	return []ios.CrashReportSummary{{Name: "Demo-2026-12-23.ips", Path: "/Demo-2026-12-23.ips"}}, nil
+}
+func (f *fakeBackend) ReadCrash(ctx context.Context, serial, name string) (string, error) {
+	return `{"bug_type":"309","app_name":"Demo"}`, nil
+}
 func (f *fakeBackend) WDAStatus(ctx context.Context, serial string) (protocol.IOSWDAStatus, error) {
 	return protocol.IOSWDAStatus{Serial: serial, Reachable: true}, nil
 }
@@ -192,5 +201,11 @@ func TestServer_ServeStdioSmart_AttachesToRunningServerAndFailsOver(t *testing.T
 	}
 	if !strings.Contains(stdout.String(), "0.1.1-local") {
 		t.Fatalf("expected local headless fallback response, got: %s", stdout.String())
+	}
+
+	// Verify skill installation
+	skillRes, err := InstallSkill(SkillInstallOptions{Target: "codex", HomeDir: t.TempDir()})
+	if err != nil || !strings.HasSuffix(skillRes.TargetPath, filepath.Join(".codex", "skills", "aero-ios", "SKILL.md")) {
+		t.Fatalf("InstallSkill failed: res=%+v err=%v", skillRes, err)
 	}
 }

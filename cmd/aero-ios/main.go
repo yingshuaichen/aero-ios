@@ -68,8 +68,12 @@ func run(args []string) int {
 		return runApp(ctx, rest)
 	case "logs":
 		return runLogs(ctx, rest)
+	case "crashes", "crash":
+		return runCrashes(ctx, rest)
 	case "file", "files":
 		return runFile(ctx, rest)
+	case "skill":
+		return runSkill(rest)
 	case "wda":
 		return runWDA(ctx, rest)
 	case "version", "-v", "--version":
@@ -541,9 +545,67 @@ func runLogs(ctx context.Context, args []string) int {
 	return 0
 }
 
+func runCrashes(ctx context.Context, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: aero-ios crashes <list|read> [--serial UDID] [crashName]")
+		return 2
+	}
+	sub := strings.ToLower(args[0])
+	fs := flag.NewFlagSet("aero-ios crashes "+sub, flag.ContinueOnError)
+	serial := fs.String("serial", "", "Device UDID")
+	maxItems := fs.Int("limit", 30, "Max crash reports to list")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	mgr := ios.NewManager(ios.ManagerConfig{EnableCMIO: runtime.GOOS == "darwin"})
+	switch sub {
+	case "list", "ls":
+		list, err := mgr.ListCrashes(ctx, *serial, *maxItems)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "aero-ios crashes list: %v\n", err)
+			return 1
+		}
+		return printJSON(map[string]any{"crashes": list, "count": len(list)})
+	case "read", "cat":
+		if fs.NArg() == 0 {
+			fmt.Fprintln(os.Stderr, "usage: aero-ios crashes read [--serial UDID] <name.ips>")
+			return 2
+		}
+		content, err := mgr.ReadCrash(ctx, *serial, fs.Arg(0))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "aero-ios crashes read: %v\n", err)
+			return 1
+		}
+		fmt.Println(content)
+		return 0
+	default:
+		fmt.Fprintf(os.Stderr, "aero-ios crashes: unknown subcommand %q\n", sub)
+		return 2
+	}
+}
+
+func runSkill(args []string) int {
+	if len(args) == 0 || !strings.EqualFold(args[0], "install") {
+		fmt.Fprintln(os.Stderr, "usage: aero-ios skill install --target <codex|claude-code|antigravity|cursor|trae|dir> [--dir <path>]")
+		return 2
+	}
+	fs := flag.NewFlagSet("aero-ios skill install", flag.ContinueOnError)
+	target := fs.String("target", "", "AI tool target: codex | claude-code | antigravity | cursor | trae | dir")
+	dir := fs.String("dir", "", "Target directory when --target=dir")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	res, err := mcp.InstallSkill(mcp.SkillInstallOptions{Target: *target, Dir: *dir})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "aero-ios skill install: %v\n", err)
+		return 1
+	}
+	return printJSON(res)
+}
+
 func runFile(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: aero-ios file <ls|push> [flags] [args]")
+		fmt.Fprintln(os.Stderr, "usage: aero-ios file <ls|push|pull> [flags] [args]")
 		return 2
 	}
 	sub := strings.ToLower(args[0])
@@ -576,6 +638,21 @@ func runFile(ctx context.Context, args []string) int {
 			return 1
 		}
 		return printJSON(res)
+	case "pull":
+		if fs.NArg() < 2 {
+			fmt.Fprintln(os.Stderr, "usage: aero-ios file pull [--serial UDID] <remotePath> <localOutPath>")
+			return 2
+		}
+		raw, err := mgr.PullFile(ctx, *serial, fs.Arg(0))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "aero-ios file pull: %v\n", err)
+			return 1
+		}
+		if err := os.WriteFile(fs.Arg(1), raw, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "aero-ios file pull: %v\n", err)
+			return 1
+		}
+		return printJSON(map[string]any{"ok": true, "remotePath": fs.Arg(0), "localPath": fs.Arg(1), "sizeBytes": len(raw)})
 	default:
 		fmt.Fprintf(os.Stderr, "aero-ios file: unknown subcommand %q\n", sub)
 		return 2

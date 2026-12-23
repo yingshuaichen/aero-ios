@@ -69,6 +69,56 @@
     }
     html[data-theme="light"] .brand-badge { color: #1d4ed8; }
     .header-actions { display: flex; align-items: center; gap: 8px; }
+    select {
+      font-family: var(--sans);
+      font-size: 12px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      outline: none;
+    }
+    button.recording {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #ffffff;
+    }
+    .grid-wall {
+      width: 100%;
+      height: 100%;
+      overflow-y: auto;
+      display: none;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 14px;
+      padding: 16px;
+      align-content: start;
+    }
+    .wall-tile {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+    }
+    .wall-tile:hover { border-color: var(--accent); }
+    .wall-tile-head {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .wall-tile canvas {
+      width: 100%;
+      height: 360px;
+      object-fit: contain;
+      background: #000;
+      display: block;
+    }
     button {
       font-family: var(--sans);
       font-size: 12px;
@@ -284,6 +334,7 @@
       <span class="brand-badge">60fps WebCodecs + 48kHz Audio · Multi-Tab Pool</span>
     </div>
     <div class="header-actions">
+      <button id="btn-grid-wall" title="Toggle multi-device live grid wall">Grid Wall</button>
       <button id="btn-open-tab" title="Open another tab watching the exact same shared hardware stream">New Tab (Pool)</button>
       <button id="btn-refresh-devices">Refresh</button>
       <button id="btn-theme">Light / Dark</button>
@@ -310,7 +361,13 @@
           <span id="hud-audio">Audio: off</span>
         </div>
         <div class="header-actions">
+          <select id="quality-select" title="Stream quality preset">
+            <option value="original" selected>Original 60fps</option>
+            <option value="hd">HD 60fps</option>
+            <option value="fluent">Fluent 30fps</option>
+          </select>
           <button id="btn-audio">Mute / Unmute</button>
+          <button id="btn-record">Record</button>
           <button id="btn-home">Home</button>
           <button id="btn-lock">Lock</button>
           <button id="btn-vol-up">Vol +</button>
@@ -320,6 +377,7 @@
       </div>
 
       <div class="stage-container" id="stage-container">
+        <div class="grid-wall" id="grid-wall"></div>
         <div class="empty-stage" id="empty-stage">
           Select an iPhone or booted Xcode Simulator on the left to start a shared 60fps H.264 + 48kHz audio WebCodecs session.<br />
           Open multiple browser tabs simultaneously to verify zero-reenumeration multi-tab stream pooling.
@@ -331,8 +389,9 @@
       </div>
 
       <div class="stage-footer">
-        <input type="text" id="text-input" placeholder="Type text to inject into the active iOS input field..." />
+        <input type="text" id="text-input" placeholder="Type text to inject or sync clipboard..." />
         <button id="btn-send-text" class="primary">Send Text</button>
+        <button id="btn-clipboard" title="Push text to iOS clipboard and paste">Clipboard</button>
       </div>
     </section>
 
