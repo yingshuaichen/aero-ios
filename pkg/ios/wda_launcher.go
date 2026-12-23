@@ -646,7 +646,7 @@ func (l *WDALauncher) Launch(
 			Reachable:      false,
 			RecommendedCmd: recommendedCmd,
 			RecentLogs:     fallbackLogs,
-			Message:        "WebDriverAgent.xcodeproj was not found in ~/.aerotest/WebDriverAgent, ~/WebDriverAgent, or ~/Documents/WebDriverAgent. Clone appium/WebDriverAgent, configure Team Signing in Xcode, or specify projectPath.",
+			Message:        "WebDriverAgent.xcodeproj was not found in ~/.aerotest/WebDriverAgent, ~/WebDriverAgent, or ~/Documents/WebDriverAgent. Clone WebDriverAgent, configure Team Signing in Xcode, or specify projectPath.",
 		}, nil
 	}
 

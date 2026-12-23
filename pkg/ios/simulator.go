@@ -148,6 +148,7 @@ func DiscoverBootedSimulators(ctx context.Context) ([]protocol.DeviceSnapshot, e
 			ConnectionType: protocol.ConnectionUSB,
 			Brand:          SimulatorBrandLabel,
 			Model:          modelName,
+			OSVersion:      s.OSVersion,
 			AndroidVersion: s.OSVersion,
 			SDKInt:         parseMajorVersion(s.OSVersion),
 			ABI:            runtime.GOARCH,

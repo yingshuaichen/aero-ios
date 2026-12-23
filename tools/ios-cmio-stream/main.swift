@@ -260,6 +260,7 @@ private final class BinaryFrameWriter {
 private final class H264Encoder {
     private let writer: BinaryFrameWriter
     private let lock = NSLock()
+    private let configLock = NSLock()
     private var session: VTCompressionSession?
     private var encodedW: Int32 = 0
     private var encodedH: Int32 = 0
@@ -319,7 +320,9 @@ private final class H264Encoder {
         }
         encodedW = 0
         encodedH = 0
+        configLock.lock()
         lastConfigBytes = nil
+        configLock.unlock()
     }
 
     private func computeEncodedDims(srcW: Int32, srcH: Int32, maxShort: Int32) -> (Int32, Int32) {
@@ -419,9 +422,6 @@ private final class H264Encoder {
         }
         let wantKey = forceNextKeyframe
         forceNextKeyframe = false
-        let writerRef = self.writer
-        lock.unlock()
-
         var frameProps: CFDictionary?
         if wantKey {
             let dict: [CFString: Any] = [kVTEncodeFrameOptionKey_ForceKeyFrame: true]
@@ -430,7 +430,10 @@ private final class H264Encoder {
 
         let validPTS = CMTime(value: ptsUs, timescale: 1_000_000)
         let wirePtsUs = UInt64(ptsUs)
+        let writerRef = self.writer
 
+        // Hold lock across frame submission so concurrent updateQuality/teardown cannot invalidate `s` mid-call.
+        // handleEncodedSample only acquires configLock (never lock), so synchronous callbacks cannot deadlock.
         let status = VTCompressionSessionEncodeFrame(
             s,
             imageBuffer: pixelBuffer,
@@ -444,8 +447,9 @@ private final class H264Encoder {
             }
             self?.handleEncodedSample(sb, ptsUs: wirePtsUs, writer: writerRef)
         }
+        lock.unlock()
         if status != noErr {
-            fputs("[aerotest-ios-cmio] encode frame error: \(status)\n", stderr)
+            fputs("[aero-ios-cmio] encode frame error: \(status)\n", stderr)
         }
     }
 
@@ -486,12 +490,12 @@ private final class H264Encoder {
                 }
             }
             if !configData.isEmpty {
-                lock.lock()
+                configLock.lock()
                 let changed = lastConfigBytes != configData
                 if changed {
                     lastConfigBytes = configData
                 }
-                lock.unlock()
+                configLock.unlock()
                 if changed {
                     writer.writeAeroTestFrame(type: frameTypeVideoConfig, flags: 0, timestampUs: ptsUs, payload: configData)
                 }
@@ -533,6 +537,7 @@ private final class H264Encoder {
 
 private final class VideoCaptureDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let encoder: H264Encoder
+    private let intervalLock = NSLock()
     private var minFrameIntervalSec: Double
     private var lastAcceptedPtsSec: Double = -1.0
 
@@ -543,16 +548,21 @@ private final class VideoCaptureDelegate: NSObject, AVCaptureVideoDataOutputSamp
     }
 
     func updateFPS(_ fps: Int32) {
+        intervalLock.lock()
         minFrameIntervalSec = (fps > 0 && fps < 60) ? (1.0 / Double(fps)) * 0.90 : 0.0
+        intervalLock.unlock()
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         if stopFlag.isStopping { return }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        if minFrameIntervalSec > 0 {
+        intervalLock.lock()
+        let interval = minFrameIntervalSec
+        intervalLock.unlock()
+        if interval > 0 {
             let ptsSec = pts.isValid ? CMTimeGetSeconds(pts) : Date().timeIntervalSince1970
-            if lastAcceptedPtsSec >= 0 && (ptsSec - lastAcceptedPtsSec) < minFrameIntervalSec {
+            if lastAcceptedPtsSec >= 0 && (ptsSec - lastAcceptedPtsSec) < interval {
                 return
             }
             lastAcceptedPtsSec = ptsSec

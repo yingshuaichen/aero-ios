@@ -107,7 +107,27 @@ func InstallClientConfig(opts InstallOptions) (InstallResult, error) {
 		return InstallResult{}, err
 	}
 	pretty = append(pretty, '\n')
-	if err := os.WriteFile(targetPath, pretty, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(filepath.Dir(targetPath), ".aero-mcp-*.tmp")
+	if err != nil {
+		return InstallResult{}, err
+	}
+	tmpPath := tmpFile.Name()
+	if _, err := tmpFile.Write(pretty); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return InstallResult{}, err
+	}
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return InstallResult{}, err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return InstallResult{}, err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return InstallResult{}, err
 	}
 	return res, nil
@@ -133,6 +153,12 @@ func resolveClientConfigPath(client, override, homeOverride string) (string, err
 	case "claude-desktop":
 		if runtime.GOOS == "darwin" {
 			return filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"), nil
+		}
+		if runtime.GOOS == "windows" {
+			if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+				return filepath.Join(cfgDir, "Claude", "claude_desktop_config.json"), nil
+			}
+			return filepath.Join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json"), nil
 		}
 		return filepath.Join(home, ".config", "Claude", "claude_desktop_config.json"), nil
 	case "antigravity":

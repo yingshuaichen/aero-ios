@@ -237,6 +237,7 @@
     }
     resetDecoder();
     state.spsPps = new Uint8Array(spsPps);
+    state.needsKeyframe = true;
     const codec = extractAvcCodec(state.spsPps);
     state.decoder = new window.VideoDecoder({
       output: (frame) => {
@@ -250,6 +251,11 @@
       },
       error: (err) => {
         console.warn("[aero-ios] WebCodecs error:", err);
+        const cached = state.spsPps;
+        resetDecoder();
+        if (cached && cached.byteLength > 0) {
+          try { ensureWebCodecs(cached); } catch {}
+        }
       },
     });
     state.decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
@@ -259,12 +265,20 @@
 
   function feedH264(isKey, tsUs, nalu) {
     if (!state.decoder || state.decoder.state !== "configured") return;
+    if (state.needsKeyframe && !isKey) return;
+    if (!isKey && state.decoder.decodeQueueSize > 8) {
+      state.needsKeyframe = true;
+      return;
+    }
     let chunkData = nalu;
-    if (isKey && state.spsPps && state.spsPps.byteLength > 0) {
-      const merged = new Uint8Array(state.spsPps.byteLength + nalu.byteLength);
-      merged.set(state.spsPps, 0);
-      merged.set(nalu, state.spsPps.byteLength);
-      chunkData = merged;
+    if (isKey) {
+      state.needsKeyframe = false;
+      if (state.spsPps && state.spsPps.byteLength > 0) {
+        const merged = new Uint8Array(state.spsPps.byteLength + nalu.byteLength);
+        merged.set(state.spsPps, 0);
+        merged.set(nalu, state.spsPps.byteLength);
+        chunkData = merged;
+      }
     }
     try {
       state.decoder.decode(new window.EncodedVideoChunk({
@@ -272,12 +286,19 @@
         timestamp: Number(tsUs),
         data: chunkData,
       }));
-    } catch {}
+    } catch {
+      state.needsKeyframe = true;
+    }
   }
 
   let jpegBusy = false;
+  let pendingJPEG = null;
   function feedJPEG(jpegBytes) {
-    if (jpegBusy) return;
+    if (state.decoder) resetDecoder();
+    if (jpegBusy) {
+      pendingJPEG = new Uint8Array(jpegBytes);
+      return;
+    }
     jpegBusy = true;
     state.decoderEngine = "MJPEG Canvas";
     $("hud-decoder").textContent = state.decoderEngine;
@@ -290,7 +311,14 @@
       ctx2d.drawImage(bmp, 0, 0);
       bmp.close();
       recordRenderedFrame();
-    }).catch(() => {}).finally(() => { jpegBusy = false; });
+    }).catch(() => {}).finally(() => {
+      jpegBusy = false;
+      if (pendingJPEG) {
+        const next = pendingJPEG;
+        pendingJPEG = null;
+        feedJPEG(next);
+      }
+    });
   }
 
   function recordRenderedFrame() {
@@ -367,13 +395,29 @@
     }
   }
 
+  function stopActiveRecording() {
+    if (state.recorder && state.recorder.state === "recording") {
+      try { state.recorder.stop(); } catch {}
+    }
+    if (state.recordStream) {
+      try { state.recordStream.getTracks().forEach((t) => t.stop()); } catch {}
+      state.recordStream = null;
+    }
+    const btn = $("btn-record");
+    if (btn) { btn.classList.remove("recording"); btn.textContent = "Record"; }
+  }
+
   function disconnectStream() {
+    stopActiveRecording();
     if (state.pingTimer) { clearInterval(state.pingTimer); state.pingTimer = null; }
     if (state.statsTimer) { clearInterval(state.statsTimer); state.statsTimer = null; }
     if (state.ws) {
       try { state.ws.close(); } catch {}
       state.ws = null;
     }
+    state.activePointerId = null;
+    state.lastTouchPoint = null;
+    pendingJPEG = null;
     resetDecoder();
     state.audio.destroy();
     $("stream-dot").className = "status-dot";
@@ -383,7 +427,14 @@
   }
 
   function connectDevice(serial) {
+    if (state.gridWallOpen) closeGridWall();
     disconnectStream();
+    if (state.activeSerial !== serial) {
+      state.snapshot = null;
+      highlightBox.style.display = "none";
+      $("snapshot-meta").textContent = "No snapshot";
+      $("tree-list").innerHTML = "";
+    }
     state.activeSerial = serial;
     renderDeviceList();
     emptyStage.style.display = "none";
@@ -412,6 +463,11 @@
     };
     ws.onclose = () => {
       if (state.ws === ws) {
+        if (state.pingTimer) { clearInterval(state.pingTimer); state.pingTimer = null; }
+        if (state.statsTimer) { clearInterval(state.statsTimer); state.statsTimer = null; }
+        state.activePointerId = null;
+        state.lastTouchPoint = null;
+        state.ws = null;
         $("stream-dot").className = "status-dot";
         $("hud-decoder").textContent = "Stream Closed";
       }
@@ -468,31 +524,43 @@
   function toggleRecord() {
     const btn = $("btn-record");
     if (state.recorder && state.recorder.state === "recording") {
-      state.recorder.stop();
-      btn.classList.remove("recording");
-      btn.textContent = "Record";
+      stopActiveRecording();
       return;
     }
+    if (!state.activeSerial || !state.ws) return;
     if (typeof canvas.captureStream !== "function" || typeof window.MediaRecorder !== "function") {
-      alert("Browser MediaRecorder is unavailable.");
+      $("hud-decoder").textContent = "MediaRecorder unavailable";
       return;
     }
-    state.recordChunks = [];
-    const stream = canvas.captureStream(60);
-    const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9") ? "video/webm;codecs=vp9" : "video/webm";
-    const rec = new MediaRecorder(stream, { mimeType: mime });
-    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) state.recordChunks.push(ev.data); };
-    rec.onstop = () => {
-      const blob = new Blob(state.recordChunks, { type: "video/webm" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `aero-ios-${state.activeSerial || "recording"}-${Date.now()}.webm`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    };
-    rec.start(250);
-    state.recorder = rec;
-    btn.classList.add("recording");
+    const candidates = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"];
+    const mime = typeof MediaRecorder.isTypeSupported === "function" ? (candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "") : "";
+    try {
+      state.recordChunks = [];
+      const stream = canvas.captureStream(60);
+      state.recordStream = stream;
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const ext = (mime || "").includes("mp4") ? "mp4" : "webm";
+      rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) state.recordChunks.push(ev.data); };
+      rec.onstop = () => {
+        if (state.recordStream) {
+          try { state.recordStream.getTracks().forEach((t) => t.stop()); } catch {}
+          state.recordStream = null;
+        }
+        if (state.recordChunks.length === 0) return;
+        const blob = new Blob(state.recordChunks, { type: mime || "video/webm" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `aero-ios-${state.activeSerial || "recording"}-${Date.now()}.${ext}`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      };
+      rec.start(250);
+      state.recorder = rec;
+      btn.classList.add("recording");
+    } catch (err) {
+      $("hud-decoder").textContent = `Record unsupported: ${err.message || err}`;
+    }
+  }
     btn.textContent = "Stop Rec";
   }
 
@@ -534,7 +602,7 @@
       const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${wsProto}//${location.host}/api/v1/devices/${encodeURIComponent(d.serial)}/stream?readonly=1`);
       ws.binaryType = "arraybuffer";
-      const entry = { ws, decoder: null, sps: null };
+      const entry = { ws, decoder: null, sps: null, needsKey: true, jpegBusy: false };
       state.wallStreams.push(entry);
 
       ws.onmessage = (ev) => {
@@ -545,6 +613,7 @@
         const pl = new Uint8Array(ev.data, HEADER_SIZE);
         if (type === Frame.VideoConfig && typeof window.VideoDecoder === "function") {
           entry.sps = new Uint8Array(pl);
+          entry.needsKey = true;
           try { if (entry.decoder) entry.decoder.close(); } catch {}
           entry.decoder = new window.VideoDecoder({
             output: (f) => {
@@ -552,21 +621,25 @@
               tctx.drawImage(f, 0, 0, tc.width, tc.height);
               f.close();
             },
-            error: () => {},
+            error: () => { entry.needsKey = true; },
           });
           entry.decoder.configure({ codec: extractAvcCodec(entry.sps), optimizeForLatency: true });
         } else if ((type === Frame.VideoKeyframe || type === Frame.VideoPFrame) && entry.decoder && entry.decoder.state === "configured") {
+          const isKey = type === Frame.VideoKeyframe;
+          if (entry.needsKey && !isKey) return;
+          if (isKey) entry.needsKey = false;
           let data = pl;
-          if (type === Frame.VideoKeyframe && entry.sps) {
+          if (isKey && entry.sps) {
             const m = new Uint8Array(entry.sps.byteLength + pl.byteLength);
             m.set(entry.sps, 0); m.set(pl, entry.sps.byteLength); data = m;
           }
-          try { entry.decoder.decode(new window.EncodedVideoChunk({ type: type === Frame.VideoKeyframe ? "key" : "delta", timestamp: Number(tsUs), data })); } catch {}
-        } else if (type === Frame.VideoJPEG) {
+          try { entry.decoder.decode(new window.EncodedVideoChunk({ type: isKey ? "key" : "delta", timestamp: Number(tsUs), data })); } catch { entry.needsKey = true; }
+        } else if (type === Frame.VideoJPEG && !entry.jpegBusy) {
+          entry.jpegBusy = true;
           createImageBitmap(new Blob([pl], { type: "image/jpeg" })).then((b) => {
             if (tc.width !== b.width || tc.height !== b.height) { tc.width = b.width; tc.height = b.height; }
             tctx.drawImage(b, 0, 0, tc.width, tc.height); b.close();
-          }).catch(() => {});
+          }).catch(() => {}).finally(() => { entry.jpegBusy = false; });
         }
       };
     }

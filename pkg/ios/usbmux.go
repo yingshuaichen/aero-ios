@@ -732,7 +732,13 @@ func decodeBinaryPlist(data []byte) (any, error) {
 	if numObjects <= 0 || topObject < 0 || topObject >= numObjects {
 		return nil, errors.New("bplist: invalid object counts")
 	}
-	if offsetTableStart < 8 || offsetTableStart+numObjects*offsetIntSize > len(data)-32 {
+	if offsetIntSize < 1 || offsetIntSize > 8 || objectRefSize < 1 || objectRefSize > 8 {
+		return nil, errors.New("bplist: invalid integer widths in trailer")
+	}
+	if numObjects < 0 || numObjects > 1<<20 {
+		return nil, errors.New("bplist: object count out of bounds")
+	}
+	if offsetTableStart < 8 || uint64(offsetTableStart)+uint64(numObjects)*uint64(offsetIntSize) > uint64(len(data)-32) {
 		return nil, errors.New("bplist: invalid offset table bounds")
 	}
 
@@ -784,11 +790,15 @@ func decodeBinaryPlist(data []byte) (any, error) {
 			if pos >= len(data) || (data[pos]>>4) != 0x01 {
 				return 0, 0, errors.New("bplist: invalid extended length marker")
 			}
-			intBytes := 1 << (data[pos] & 0x0f)
+			widthPow := int(data[pos] & 0x0f)
+			if widthPow > 3 {
+				return 0, 0, errors.New("bplist: extended length width out of range")
+			}
+			intBytes := 1 << widthPow
 			pos++
 			cnt, err := readSizedUint(pos, intBytes)
-			if err != nil {
-				return 0, 0, err
+			if err != nil || cnt < 0 || cnt > len(data) {
+				return 0, 0, errors.New("bplist: extended length out of range")
 			}
 			return cnt, pos + intBytes, nil
 		}
@@ -804,6 +814,9 @@ func decodeBinaryPlist(data []byte) (any, error) {
 				return nil, nil
 			}
 		case 0x1:
+			if info > 3 {
+				return nil, errors.New("bplist: int width out of range")
+			}
 			intBytes := 1 << info
 			val, err := readSizedUint(pos, intBytes)
 			if err != nil {
@@ -811,6 +824,9 @@ func decodeBinaryPlist(data []byte) (any, error) {
 			}
 			return int64(val), nil
 		case 0x2:
+			if info > 3 {
+				return nil, errors.New("bplist: float width out of range")
+			}
 			byteLen := 1 << info
 			if pos+byteLen > len(data) {
 				return nil, errors.New("bplist: float out of range")
@@ -824,19 +840,19 @@ func decodeBinaryPlist(data []byte) (any, error) {
 			return float64(0), nil
 		case 0x4:
 			cnt, nextPos, err := readCount()
-			if err != nil || nextPos+cnt > len(data) {
+			if err != nil || cnt < 0 || cnt > len(data)-nextPos {
 				return nil, errors.New("bplist: data out of range")
 			}
 			return bytes.Clone(data[nextPos : nextPos+cnt]), nil
 		case 0x5:
 			cnt, nextPos, err := readCount()
-			if err != nil || nextPos+cnt > len(data) {
+			if err != nil || cnt < 0 || cnt > len(data)-nextPos {
 				return nil, errors.New("bplist: ascii string out of range")
 			}
 			return string(data[nextPos : nextPos+cnt]), nil
 		case 0x6:
 			cnt, nextPos, err := readCount()
-			if err != nil || nextPos+cnt*2 > len(data) {
+			if err != nil || cnt < 0 || cnt > (len(data)-nextPos)/2 {
 				return nil, errors.New("bplist: utf16 string out of range")
 			}
 			u16 := make([]uint16, cnt)
@@ -853,7 +869,7 @@ func decodeBinaryPlist(data []byte) (any, error) {
 			return bplistUID(val), nil
 		case 0xa:
 			cnt, nextPos, err := readCount()
-			if err != nil || nextPos+cnt*objectRefSize > len(data) {
+			if err != nil || cnt < 0 || cnt > (len(data)-nextPos)/objectRefSize {
 				return nil, errors.New("bplist: array out of range")
 			}
 			arr := make([]any, cnt)

@@ -113,20 +113,30 @@ func (m *Manager) Controller() *IOSController { return m.ctrl }
 // USBMux returns the underlying pure-Go usbmuxd client.
 func (m *Manager) USBMux() *USBMuxClient { return m.usbmux }
 
+// Close stops managed WDA launcher processes and releases cached resources.
+func (m *Manager) Close() error {
+	if m.wdaLauncher != nil {
+		m.wdaLauncher.Close()
+	}
+	return nil
+}
+
 // DiscoverDevices lists all currently attached USB/Wi-Fi physical iOS devices and booted Xcode simulators.
 func (m *Manager) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnapshot, error) {
 	list, err := m.discoverer.DiscoverDevices(ctx)
 	if err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
+	fresh := make(map[string]protocol.DeviceSnapshot, len(list))
 	for i := range list {
 		list[i].Platform = protocol.PlatformIOS
 		if eng := m.ctrl.CachedActiveEngine(list[i].Serial); eng != "" {
 			list[i].IOSControlEngine = eng
 		}
-		m.devices[list[i].Serial] = list[i]
+		fresh[list[i].Serial] = list[i]
 	}
+	m.mu.Lock()
+	m.devices = fresh
 	m.mu.Unlock()
 	return list, nil
 }

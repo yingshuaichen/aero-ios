@@ -448,11 +448,30 @@ func (p *HIDTouchProvider) roundTripSerialLocked(ctx context.Context, rawReq []b
 	if err := writeAll(p.serF, rawReq); err != nil {
 		return HIDResponse{}, err
 	}
-	line, err := p.serRd.ReadBytes('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return HIDResponse{}, err
+	// Unblock serial read cleanly if ctx expires so p.ioMu never deadlocks on unplugged UART devices.
+	type readRes struct {
+		line []byte
+		err  error
 	}
-	return decodeHIDResponseLine(line)
+	resCh := make(chan readRes, 1)
+	f := p.serF
+	rd := p.serRd
+	go func() {
+		line, rErr := rd.ReadBytes('\n')
+		resCh <- readRes{line: line, err: rErr}
+	}()
+	select {
+	case <-ctx.Done():
+		_ = f.Close()
+		p.serF = nil
+		p.serRd = nil
+		return HIDResponse{}, ctx.Err()
+	case r := <-resCh:
+		if r.err != nil && !errors.Is(r.err, io.EOF) {
+			return HIDResponse{}, r.err
+		}
+		return decodeHIDResponseLine(r.line)
+	}
 }
 
 func decodeHIDResponseLine(raw []byte) (HIDResponse, error) {
@@ -460,9 +479,24 @@ func decodeHIDResponseLine(raw []byte) (HIDResponse, error) {
 	if trimmed == "" {
 		return HIDResponse{}, errors.New("empty HID bridge response")
 	}
-	var resp HIDResponse
-	if err := json.Unmarshal([]byte(trimmed), &resp); err != nil {
+	var wire struct {
+		HIDResponse
+		Proto  string   `json:"proto,omitempty"`
+		Device string   `json:"device,omitempty"`
+		Caps   []string `json:"caps,omitempty"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &wire); err != nil {
 		return HIDResponse{}, fmt.Errorf("invalid HID bridge JSON %q: %w", trimmed, err)
+	}
+	resp := wire.HIDResponse
+	if resp.Protocol == "" && wire.Proto != "" {
+		resp.Protocol = wire.Proto
+	}
+	if resp.Firmware == "" && wire.Device != "" {
+		resp.Firmware = wire.Device
+	}
+	if len(resp.Capabilities) == 0 && len(wire.Caps) > 0 {
+		resp.Capabilities = wire.Caps
 	}
 	return resp, nil
 }

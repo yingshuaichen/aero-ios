@@ -42,6 +42,7 @@ type DiscoverConfig struct {
 	// unpaired/nearby Continuity iPhones never show up as fake plugged-in USB devices.
 	IncludeXctraceOnly bool
 	DisableSimulators  bool
+	SimulatorRunner    func(ctx context.Context) ([]protocol.DeviceSnapshot, error)
 }
 
 // Discoverer merges pure-Go usbmuxd + lockdownd inspection with throttled macOS `xcrun xctrace list devices`
@@ -49,6 +50,7 @@ type DiscoverConfig struct {
 type Discoverer struct {
 	usbmux             *USBMuxClient
 	xctraceRunner      func(ctx context.Context) (string, error)
+	simulatorRunner    func(ctx context.Context) ([]protocol.DeviceSnapshot, error)
 	disableXctrace     bool
 	disableSimulators  bool
 	includeXctraceOnly bool
@@ -83,9 +85,14 @@ func NewDiscoverer(cfg DiscoverConfig) *Discoverer {
 			includeXctraceOnly = true
 		}
 	}
+	simRunner := cfg.SimulatorRunner
+	if simRunner == nil {
+		simRunner = DiscoverBootedSimulators
+	}
 	return &Discoverer{
 		usbmux:             mux,
 		xctraceRunner:      runner,
+		simulatorRunner:    simRunner,
 		disableXctrace:     cfg.DisableXctrace,
 		disableSimulators:  cfg.DisableSimulators,
 		includeXctraceOnly: includeXctraceOnly,
@@ -222,7 +229,8 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 	)
 
 	// 1. Probe usbmuxd first (~1-2ms local socket). If healthy and empty (and Wi-Fi paired opt-in is off),
-	// return immediately without spawning xctrace or surfacing nearby CoreDevice paired iPhones.
+	// skip spawning xctrace — but still fall through to discover booted macOS Xcode Simulators!
+	skipPhysicalProbe := false
 	if d.usbmux != nil {
 		muxList, muxErr = d.usbmux.ListDevices(ctx)
 		if muxErr == nil && len(muxList) == 0 && !d.includeXctraceOnly {
@@ -230,12 +238,12 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 			d.lastMuxSerials = make(map[string]bool)
 			d.lastXcDevs = nil
 			d.xcMu.Unlock()
-			return nil, nil
+			skipPhysicalProbe = true
 		}
 	}
 
 	var wg sync.WaitGroup
-	if d.usbmux != nil && muxErr == nil && len(muxList) > 0 {
+	if !skipPhysicalProbe && d.usbmux != nil && muxErr == nil && len(muxList) > 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -261,7 +269,7 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 		}()
 	}
 
-	if d.xctraceRunner != nil {
+	if !skipPhysicalProbe && d.xctraceRunner != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -311,7 +319,7 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 		}
 	}
 
-	if len(muxDevs) == 0 && len(xcDevs) == 0 {
+	if len(muxDevs) == 0 && len(xcDevs) == 0 && d.disableSimulators {
 		if muxErr != nil && xcErr != nil {
 			return nil, muxErr
 		}
@@ -369,6 +377,7 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 			ConnectionType: connType,
 			Brand:          "Apple",
 			Model:          modelName,
+			OSVersion:      osVer,
 			AndroidVersion: osVer,
 			SDKInt:         parseMajorVersion(osVer),
 			ABI:            abi,
@@ -402,6 +411,7 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 				ConnectionType: xcConnType,
 				Brand:          "Apple",
 				Model:          spec.Name,
+				OSVersion:      xd.OSVersion,
 				AndroidVersion: xd.OSVersion,
 				SDKInt:         parseMajorVersion(xd.OSVersion),
 				ABI:            "arm64",
@@ -415,8 +425,8 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 	}
 
 	// Merge booted Xcode iOS Simulators on macOS (non-intrusive: never overrides physical USB devices).
-	if !d.disableSimulators {
-		if sims, simErr := DiscoverBootedSimulators(ctx); simErr == nil {
+	if !d.disableSimulators && d.simulatorRunner != nil {
+		if sims, simErr := d.simulatorRunner(ctx); simErr == nil {
 			for _, sim := range sims {
 				key := strings.ToLower(sim.Serial)
 				if _, exists := merged[key]; !exists {
@@ -424,6 +434,10 @@ func (d *Discoverer) DiscoverDevices(ctx context.Context) ([]protocol.DeviceSnap
 				}
 			}
 		}
+	}
+
+	if len(merged) == 0 && muxErr != nil && xcErr != nil {
+		return nil, muxErr
 	}
 
 	out := make([]protocol.DeviceSnapshot, 0, len(merged))

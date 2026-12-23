@@ -377,11 +377,11 @@ func readXPCValue(data []byte) (any, int, error) {
 		byteLen := int(binary.LittleEndian.Uint32(data[off : off+4]))
 		count := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
 		end := off + 4 + byteLen
-		if end > len(data) {
-			return nil, 0, errors.New("xpc: truncated array payload")
+		if byteLen < 4 || end > len(data) || count < 0 || count > (end-(off+8))/4 {
+			return nil, 0, errors.New("xpc: invalid array bounds")
 		}
 		cur := off + 8
-		arr := make([]any, 0, count)
+		arr := make([]any, 0, min(count, 4096))
 		for i := 0; i < count; i++ {
 			v, consumed, err := readXPCValue(data[cur:end])
 			if err != nil {
@@ -398,11 +398,11 @@ func readXPCValue(data []byte) (any, int, error) {
 		byteLen := int(binary.LittleEndian.Uint32(data[off : off+4]))
 		count := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
 		end := off + 4 + byteLen
-		if end > len(data) {
-			return nil, 0, errors.New("xpc: truncated dict payload")
+		if byteLen < 4 || end > len(data) || count < 0 || count > (end-(off+8))/8 {
+			return nil, 0, errors.New("xpc: invalid dict bounds")
 		}
 		cur := off + 8
-		dict := make(map[string]any, count)
+		dict := make(map[string]any, min(count, 4096))
 		for i := 0; i < count; i++ {
 			nulIdx := bytes.IndexByte(data[cur:end], 0)
 			if nulIdx < 0 {
@@ -835,6 +835,11 @@ func (c *RemoteXPCClient) readLoop() {
 					break
 				}
 				bodyLen := binary.LittleEndian.Uint64(raw[8:16])
+				if bodyLen > 64<<20 {
+					buf.Reset()
+					c.closeErr = fmt.Errorf("xpc: frame body length %d exceeds 64 MiB safety cap", bodyLen)
+					return
+				}
 				totalNeed := uint64(24) + bodyLen
 				if uint64(len(raw)) < totalNeed {
 					break

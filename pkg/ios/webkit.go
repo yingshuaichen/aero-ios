@@ -60,9 +60,14 @@ func extractWebKitTargetID(rt rawWebKitTarget) string {
 }
 
 func fetchRawWebKitTargets(ctx context.Context, base string) ([]rawWebKitTarget, bool, error) {
+	if _, err := protocol.ValidateCustomEndpointURL(base); err != nil {
+		return nil, false, fmt.Errorf("webkit: blocked proxy URL: %w", err)
+	}
 	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	hc := &http.Client{Timeout: 2 * time.Second}
+	tr := newSSRFSafeTransport()
+	defer tr.CloseIdleConnections()
+	hc := &http.Client{Timeout: 2 * time.Second, Transport: tr}
 	req, err := http.NewRequestWithContext(qCtx, http.MethodGet, base+"/json", nil)
 	if err != nil {
 		return nil, false, err
@@ -136,12 +141,16 @@ func EvalWebViewJS(ctx context.Context, serial, proxyBaseURL, targetID, expressi
 	}
 
 	base := resolveWebKitProxyURL(proxyBaseURL)
+	if _, err := protocol.ValidateCustomEndpointURL(base); err != nil {
+		return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: blocked proxy URL: %w", err)
+	}
 	parsed, err := url.Parse(base)
 	if err != nil || parsed.Host == "" {
 		return protocol.WebViewEvalResult{}, errors.New("webkit: invalid proxy URL")
 	}
 
-	// Verify target ownership if deviceId metadata is exposed by the proxy.
+	// Verify target ownership if deviceId metadata is exposed by the proxy, and prefer its exact ws URL if safe.
+	discoveredWSURL := ""
 	if raw, ok, _ := fetchRawWebKitTargets(ctx, base); ok {
 		found := false
 		for _, rt := range raw {
@@ -151,6 +160,11 @@ func EvalWebViewJS(ctx context.Context, serial, proxyBaseURL, targetID, expressi
 			found = true
 			if devID := strings.TrimSpace(rt.DeviceID); devID != "" && strings.TrimSpace(serial) != "" && !strings.EqualFold(devID, strings.TrimSpace(serial)) {
 				return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: target %q belongs to device %q, not %q", tid, devID, serial)
+			}
+			if cand := strings.TrimSpace(rt.WebSocketDebuggerURL); cand != "" {
+				if cu, uErr := url.Parse(cand); uErr == nil && (cu.Scheme == "ws" || cu.Scheme == "wss") && strings.EqualFold(cu.Hostname(), parsed.Hostname()) {
+					discoveredWSURL = cand
+				}
 			}
 		}
 		if !found {
@@ -165,8 +179,15 @@ func EvalWebViewJS(ctx context.Context, serial, proxyBaseURL, targetID, expressi
 	if parsed.Scheme == "https" || parsed.Scheme == "wss" {
 		wsScheme = "wss"
 	}
-	wsURL := fmt.Sprintf("%s://%s/devtools/page/%s", wsScheme, parsed.Host, tid)
-	conn, _, err := websocket.Dial(eCtx, wsURL, nil)
+	wsURL := discoveredWSURL
+	if wsURL == "" {
+		wsURL = fmt.Sprintf("%s://%s/devtools/page/%s", wsScheme, parsed.Host, tid)
+	}
+	tr := newSSRFSafeTransport()
+	defer tr.CloseIdleConnections()
+	conn, _, err := websocket.Dial(eCtx, wsURL, &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: tr},
+	})
 	if err != nil {
 		return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: dial %s: %w", wsURL, err)
 	}

@@ -426,7 +426,17 @@ func (c *USBMuxClient) PushFile(ctx context.Context, serial, localPath, targetDi
 	if dir == "" || strings.HasPrefix(dir, "/sdcard") {
 		dir = "Downloads"
 	}
-	dir = strings.TrimPrefix(dir, "/")
+	cleanDir, err := sanitizeAFCRemotePath(dir)
+	if err != nil {
+		return protocol.FilePushResult{}, fmt.Errorf("ios push file: invalid target dir %q: %w", targetDir, err)
+	}
+	dir = strings.TrimPrefix(cleanDir, "/")
+	if dir == "" {
+		dir = "Downloads"
+	}
+	if _, err := sanitizeAFCRemotePath(fileName); err != nil {
+		return protocol.FilePushResult{}, fmt.Errorf("ios push file: invalid file name %q: %w", fileName, err)
+	}
 	_ = afc.MakeDir(dir)
 
 	name := strings.TrimSpace(fileName)

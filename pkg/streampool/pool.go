@@ -193,42 +193,57 @@ func (p *Pool) Close() error {
 }
 
 func (p *Pool) getOrStartStream(serial string) (*deviceStream, error) {
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return nil, ErrPoolClosed
-	}
-	if existing, ok := p.streams[serial]; ok && !existing.isClosed() {
-		existing.cancelIdleTimer()
-		p.mu.Unlock()
-		return existing, nil
-	}
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return nil, ErrPoolClosed
+		}
+		if existing, ok := p.streams[serial]; ok && !existing.isClosed() {
+			readyCh := existing.readyCh
+			existing.cancelIdleTimer()
+			p.mu.Unlock()
+			<-readyCh
+			if existing.isClosed() {
+				if existing.startErr != nil {
+					return nil, existing.startErr
+				}
+				continue
+			}
+			return existing, nil
+		}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	ds := &deviceStream{
-		pool:        p,
-		serial:      serial,
-		ctx:         ctx,
-		cancel:      cancel,
-		startedAt:   time.Now().Unix(),
-		viewers:     make(map[uint64]*viewerSlot),
-		downControl: make(chan []byte, 128),
-	}
-	ds.upstreamPipe = &poolUpstreamPipe{
-		sessionID: fmt.Sprintf("pool-%s-%d", serial, p.nextID.Add(1)),
-		stream:    ds,
-	}
-	p.streams[serial] = ds
-	p.mu.Unlock()
+		ctx, cancel := context.WithCancel(context.Background())
+		ds := &deviceStream{
+			pool:        p,
+			serial:      serial,
+			ctx:         ctx,
+			cancel:      cancel,
+			startedAt:   time.Now().Unix(),
+			viewers:     make(map[uint64]*viewerSlot),
+			downControl: make(chan []byte, 128),
+			readyCh:     make(chan struct{}),
+			starting:    true,
+		}
+		ds.upstreamPipe = &poolUpstreamPipe{
+			sessionID: fmt.Sprintf("pool-%s-%d", serial, p.nextID.Add(1)),
+			stream:    ds,
+		}
+		p.streams[serial] = ds
+		p.mu.Unlock()
 
-	handle, err := p.starter(ctx, serial, p.defaultQuality, ds.upstreamPipe)
-	if err != nil {
-		p.removeStreamIfSame(serial, ds)
-		ds.close()
-		return nil, err
+		handle, err := p.starter(ctx, serial, p.defaultQuality, ds.upstreamPipe)
+		if err != nil {
+			ds.startErr = err
+			p.removeStreamIfSame(serial, ds)
+			ds.close()
+			close(ds.readyCh)
+			return nil, err
+		}
+		ds.setHandle(handle)
+		close(ds.readyCh)
+		return ds, nil
 	}
-	ds.setHandle(handle)
-	return ds, nil
 }
 
 func (p *Pool) removeStreamIfSame(serial string, target *deviceStream) {
@@ -247,6 +262,8 @@ type deviceStream struct {
 	startedAt    int64
 	upstreamPipe *poolUpstreamPipe
 	downControl  chan []byte
+	readyCh      chan struct{}
+	startErr     error
 
 	closeOnce sync.Once
 	closed    atomic.Bool
@@ -256,6 +273,7 @@ type deviceStream struct {
 	audioPackets   atomic.Uint64
 
 	mu             sync.Mutex
+	starting       bool
 	handle         UpstreamHandle
 	idleTimer      *time.Timer
 	viewers        map[uint64]*viewerSlot
@@ -270,6 +288,7 @@ type deviceStream struct {
 
 func (ds *deviceStream) setHandle(h UpstreamHandle) {
 	ds.mu.Lock()
+	ds.starting = false
 	alreadyClosed := ds.closed.Load()
 	if !alreadyClosed {
 		ds.handle = h
@@ -365,8 +384,9 @@ func (ds *deviceStream) removeViewer(slot *viewerSlot) {
 	ds.mu.Lock()
 	delete(ds.viewers, slot.id)
 	remaining := len(ds.viewers)
-	if remaining == 0 && !ds.closed.Load() {
+	if remaining == 0 && !ds.starting && !ds.closed.Load() {
 		if ds.pool.idleGrace <= 0 {
+			ds.closed.Store(true)
 			stopNow = true
 		} else {
 			if ds.idleTimer != nil {
@@ -374,9 +394,12 @@ func (ds *deviceStream) removeViewer(slot *viewerSlot) {
 			}
 			ds.idleTimer = time.AfterFunc(ds.pool.idleGrace, func() {
 				ds.mu.Lock()
-				empty := len(ds.viewers) == 0
+				shouldClose := len(ds.viewers) == 0 && !ds.starting && !ds.closed.Load()
+				if shouldClose {
+					ds.closed.Store(true)
+				}
 				ds.mu.Unlock()
-				if empty {
+				if shouldClose {
 					ds.close()
 				}
 			})
@@ -419,9 +442,8 @@ func (ds *deviceStream) broadcastUpstream(frame []byte) {
 			ds.gopBytes += len(cloned)
 		}
 	case protocol.FrameVideoJPEG:
-		if ds.videoCodec == "" {
-			ds.videoCodec = "mjpeg"
-		}
+		ds.videoCodec = "mjpeg"
+		ds.lastVideoCfg = nil
 		ds.lastJPEG = cloned
 		ds.gopFrames = nil
 		ds.gopBytes = 0
@@ -680,25 +702,32 @@ func (v *viewerSlot) enqueue(frame []byte) {
 	}
 
 	if len(v.queue) >= v.maxDepth {
-		if !isCriticalControlOrConfig(ft) && (ft == protocol.FrameVideoPFrame || ft == protocol.FrameAudioPacket) {
+		if ft == protocol.FrameAudioPacket {
+			return
+		}
+		if ft == protocol.FrameVideoPFrame {
 			v.droppingPFrames = true
 			return
 		}
-		// Evict stale media frames while strictly preserving critical config/metadata FIFO order.
+		evictedVideo := false
 		keep := 0
 		for _, item := range v.queue {
 			if len(item) >= protocol.FrameHeaderSize && isCriticalControlOrConfig(protocol.FrameType(item[1])) {
 				v.queue[keep] = item
 				keep++
+			} else if len(item) >= protocol.FrameHeaderSize {
+				it := protocol.FrameType(item[1])
+				if it == protocol.FrameVideoKeyframe || it == protocol.FrameVideoPFrame {
+					evictedVideo = true
+				}
 			}
 		}
 		for i := keep; i < len(v.queue); i++ {
 			v.queue[i] = nil
 		}
 		v.queue = v.queue[:keep]
-		if ft == protocol.FrameVideoPFrame {
+		if evictedVideo && ft != protocol.FrameVideoKeyframe && ft != protocol.FrameVideoJPEG {
 			v.droppingPFrames = true
-			return
 		}
 		if len(v.queue) >= v.maxDepth {
 			v.queue = v.queue[1:]

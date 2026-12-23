@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag to build & publish (e.g. v0.3.0)"
+        description: "Release tag to build & publish (e.g. v0.3.1)"
         required: true
-        default: "v0.3.0"
+        default: "v0.3.1"
 
 permissions:
   contents: write
@@ -42,6 +42,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+
+      - name: Run go vet and race tests before packaging
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
 
       - uses: actions/download-artifact@v4
         with:
@@ -93,6 +98,10 @@ jobs:
           INPUT_TAG: ${{ github.event.inputs.tag_name }}
         run: |
           TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
-          gh release create "${TAG}" release-assets/* \
-            --title "aero-ios ${TAG}" \
-            --generate-notes
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "aero-ios ${TAG}" \
+              --generate-notes
+          fi

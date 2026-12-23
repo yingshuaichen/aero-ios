@@ -25,8 +25,10 @@ jobs:
         with:
           go-version: "1.24"
 
-      - name: Run full race test suite
-        run: go test -race -count=1 ./...
+      - name: Run go vet and full race test suite
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
 
       - name: Cross-compile zero-CGO binaries (6 targets)
         run: |

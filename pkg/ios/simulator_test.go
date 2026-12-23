@@ -1,6 +1,7 @@
 package ios
 
 import (
+	"context"
 	"testing"
 
 	"github.com/yingshuaichen/aero-ios/pkg/protocol"
@@ -75,5 +76,33 @@ func TestIsSimulatorSnapshot(t *testing.T) {
 	}
 	if IsSimulatorSnapshot(phys) {
 		t.Fatal("expected IsSimulatorSnapshot to return false for physical iPhone")
+	}
+}
+
+func TestDiscoverer_FindsBootedSimulatorWhenNoPhysicalDevices(t *testing.T) {
+	// Point usbmuxd to a non-existent socket so 0 physical devices are attached.
+	d := NewDiscoverer(DiscoverConfig{
+		USBMux:         NewUSBMuxClient("/tmp/aero-ios-nonexistent-usbmuxd.sock"),
+		DisableXctrace: true,
+		SimulatorRunner: func(ctx context.Context) ([]protocol.DeviceSnapshot, error) {
+			return []protocol.DeviceSnapshot{
+				{
+					Serial:    "SIM-BOOTED-1234",
+					Platform:  protocol.PlatformIOS,
+					Brand:     SimulatorBrandLabel,
+					Model:     "iPhone 16 Pro",
+					OSVersion: "18.2",
+					State:     protocol.DeviceStateIdle,
+				},
+			}, nil
+		},
+	})
+
+	devs, err := d.DiscoverDevices(context.Background())
+	if err != nil {
+		t.Fatalf("DiscoverDevices returned error: %v", err)
+	}
+	if len(devs) != 1 || devs[0].Serial != "SIM-BOOTED-1234" || devs[0].OSVersion != "18.2" {
+		t.Fatalf("expected booted simulator even with 0 physical devices, got %+v", devs)
 	}
 }

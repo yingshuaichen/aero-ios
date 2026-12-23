@@ -124,20 +124,28 @@ func (c *USBMuxClient) ListCrashReports(ctx context.Context, serial string, maxI
 	}
 	defer afc.Close()
 
-	entries, err := afc.ReadDir("/")
-	if err != nil {
-		return nil, err
-	}
 	var out []CrashReportSummary
-	for _, name := range entries {
-		lower := strings.ToLower(name)
-		if strings.HasSuffix(lower, ".ips") || strings.HasSuffix(lower, ".crash") || strings.HasSuffix(lower, ".ips.synced") {
-			out = append(out, CrashReportSummary{
-				Name: name,
-				Path: "/" + name,
-			})
+	appendDir := func(dir string) {
+		entries, dErr := afc.ReadDir(dir)
+		if dErr != nil {
+			return
+		}
+		prefix := "/"
+		if dir != "/" {
+			prefix = strings.TrimRight(dir, "/") + "/"
+		}
+		for _, name := range entries {
+			lower := strings.ToLower(name)
+			if strings.HasSuffix(lower, ".ips") || strings.HasSuffix(lower, ".crash") || strings.HasSuffix(lower, ".ips.synced") {
+				out = append(out, CrashReportSummary{
+					Name: name,
+					Path: prefix + name,
+				})
+			}
 		}
 	}
+	appendDir("/")
+	appendDir("/Retired")
 	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
 	if len(out) > maxItems {
 		out = out[:maxItems]

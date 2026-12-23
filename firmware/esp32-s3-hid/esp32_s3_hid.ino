@@ -111,16 +111,21 @@ static void handleCommand(const String& line) {
   const char* op = doc["op"] | "";
 
   if (strcmp(op, "hello") == 0) {
-    StaticJsonDocument<384> resp;
+    StaticJsonDocument<512> resp;
     resp["id"] = id;
     resp["ok"] = true;
+    resp["protocol"] = "aerotest-hid/1";
+    resp["firmware"] = "esp32-s3-hid/0.3.1";
     resp["proto"] = "aerotest-hid/1";
     resp["device"] = "esp32-s3-hid";
-    JsonArray caps = resp.createNestedArray("caps");
+    JsonArray caps = resp.createNestedArray("capabilities");
     caps.add("tap");
+    caps.add("double_tap");
+    caps.add("drag");
     caps.add("swipe");
     caps.add("long_press");
     caps.add("touch");
+    caps.add("key");
     caps.add("home");
     caps.add("text");
     serializeJson(resp, Serial0);
@@ -133,6 +138,20 @@ static void handleCommand(const String& line) {
     uint16_t y = clampNorm(doc["y"] | 5000);
     AbsMouse.sendReport(1, x, y);
     delay(35);
+    AbsMouse.sendReport(0, x, y);
+    sendReply(id, true);
+    return;
+  }
+
+  if (strcmp(op, "double_tap") == 0) {
+    uint16_t x = clampNorm(doc["x"] | 5000);
+    uint16_t y = clampNorm(doc["y"] | 5000);
+    AbsMouse.sendReport(1, x, y);
+    delay(30);
+    AbsMouse.sendReport(0, x, y);
+    delay(70);
+    AbsMouse.sendReport(1, x, y);
+    delay(30);
     AbsMouse.sendReport(0, x, y);
     sendReply(id, true);
     return;
@@ -151,7 +170,7 @@ static void handleCommand(const String& line) {
     return;
   }
 
-  if (strcmp(op, "swipe") == 0) {
+  if (strcmp(op, "swipe") == 0 || strcmp(op, "drag") == 0) {
     int x1 = clampNorm(doc["x1"] | 5000);
     int y1 = clampNorm(doc["y1"] | 8000);
     int x2 = clampNorm(doc["x2"] | 5000);
@@ -191,6 +210,32 @@ static void handleCommand(const String& line) {
     Keyboard.press('h');
     delay(30);
     Keyboard.releaseAll();
+    sendReply(id, true);
+    return;
+  }
+
+  if (strcmp(op, "key") == 0) {
+    const char* code = doc["code"] | "";
+    if (strcmp(code, "home") == 0) {
+      Keyboard.press(KEY_LEFT_GUI);
+      Keyboard.press('h');
+      delay(30);
+      Keyboard.releaseAll();
+    } else if (strcmp(code, "enter") == 0) {
+      Keyboard.write(KEY_RETURN);
+    } else if (strcmp(code, "backspace") == 0) {
+      Keyboard.write(KEY_BACKSPACE);
+    } else if (strcmp(code, "clear_text") == 0) {
+      Keyboard.press(KEY_LEFT_GUI);
+      Keyboard.press('a');
+      delay(25);
+      Keyboard.releaseAll();
+      delay(25);
+      Keyboard.write(KEY_BACKSPACE);
+    } else {
+      sendReply(id, false, "unsupported key code");
+      return;
+    }
     sendReply(id, true);
     return;
   }

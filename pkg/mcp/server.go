@@ -97,7 +97,7 @@ type Server struct {
 // NewServer constructs an iOS MCP Server backed by `backend`.
 func NewServer(version string, backend Backend) *Server {
 	if strings.TrimSpace(version) == "" {
-		version = "0.1.0"
+		version = "0.3.1"
 	}
 	return &Server{
 		version: version,
@@ -373,12 +373,15 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		return jsonToolResult(map[string]any{"ok": true, "message": res.Message})
 
 	case "input_text":
-		text := strArg(args, "text")
+		text, _ := args["text"].(string)
 		if text == "" {
 			return errToolResult("text must not be empty")
 		}
 		if ref := strArg(args, "ref"); ref != "" {
 			if _, err := s.backend.TapRef(ctx, serial, ref, strArg(args, "expectedSnapshotId")); err != nil {
+				if errors.Is(err, ios.ErrStaleSnapshot) {
+					return errToolResult("STALE_SNAPSHOT: " + err.Error())
+				}
 				return errToolResult(err.Error())
 			}
 		}
@@ -394,19 +397,31 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 
 	case "press_key":
 		key := strings.ToLower(strArg(args, "key"))
-		code := 3 // home
+		var code int
 		switch key {
-		case "home", "":
+		case "home":
 			code = 3
-		case "volume_up", "volumeup":
+		case "volume_up", "volumeup", "vol_up":
 			code = 24
-		case "volume_down", "volumedown":
+		case "volume_down", "volumedown", "vol_down":
 			code = 25
 		case "lock", "power":
 			code = 26
+		case "enter", "return":
+			code = 66
+		case "backspace", "delete", "del":
+			code = 67
+		case "":
+			if n, ok := intArg(args, "keyCode"); ok {
+				code = n
+			} else {
+				code = 3
+			}
 		default:
 			if n, ok := intArg(args, "keyCode"); ok {
 				code = n
+			} else {
+				return errToolResult(fmt.Sprintf("unsupported iOS key %q (expected home, volume_up, volume_down, lock, enter, backspace, or integer keyCode)", key))
 			}
 		}
 		res, err := s.backend.ExecuteAction(ctx, protocol.AutomationActionPayload{

@@ -261,8 +261,11 @@ func (d *dtxConn) readLoop() {
 		}
 		cb := binary.LittleEndian.Uint32(hdr[4:8])
 		if cb > dtxHeaderSize {
-			// Skip any extended header padding
-			skip := make([]byte, cb-dtxHeaderSize)
+			extra := cb - dtxHeaderSize
+			if extra > 64*1024 {
+				return
+			}
+			skip := make([]byte, extra)
 			if _, err := io.ReadFull(d.conn, skip); err != nil {
 				return
 			}
@@ -310,6 +313,10 @@ func (d *dtxConn) readLoop() {
 					expectsReply:  expectsReply,
 				}
 				frags[id] = acc
+			}
+			if acc.buf.Len()+len(payload) > dtxMaxMessageBytes {
+				delete(frags, id)
+				return
 			}
 			acc.buf.Write(payload)
 			acc.received++

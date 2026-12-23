@@ -34,8 +34,16 @@ esac
 if [ -n "${AERO_IOS_VERSION:-}" ]; then
   TAG="${AERO_IOS_VERSION}"
 else
-  TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  # Prefer GitHub web redirect (no 60 req/hr unauthenticated API rate limit).
+  FINAL_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+  case "${FINAL_URL}" in
+    */releases/tag/*) TAG="${FINAL_URL##*/tag/}" ;;
+    *) TAG="" ;;
+  esac
+  if [ -z "${TAG}" ]; then
+    TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  fi
 fi
 
 if [ -z "${TAG}" ]; then
@@ -52,17 +60,19 @@ echo "[aero-ios] downloading ${ARCHIVE}..."
 curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
 curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt"
 
-EXPECTED="$(grep " ${ARCHIVE}\$" "${TMP_DIR}/SHA256SUMS.txt" | awk '{print $1}' | head -n 1)"
-if [ -n "${EXPECTED}" ]; then
-  if command -v sha256sum >/dev/null 2>&1; then
-    ACTUAL="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
-  else
-    ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
-  fi
-  if [ "${ACTUAL}" != "${EXPECTED}" ]; then
-    echo "[aero-ios] SHA-256 verification failed for ${ARCHIVE}" >&2
-    exit 1
-  fi
+EXPECTED="$(grep " ${ARCHIVE}\$" "${TMP_DIR}/SHA256SUMS.txt" | awk '{print $1}' | head -n 1 || true)"
+if [ -z "${EXPECTED}" ]; then
+  echo "[aero-ios] SHA256SUMS.txt missing checksum entry for ${ARCHIVE}" >&2
+  exit 1
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
+else
+  ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
+fi
+if [ "${ACTUAL}" != "${EXPECTED}" ]; then
+  echo "[aero-ios] SHA-256 verification failed for ${ARCHIVE}" >&2
+  exit 1
 fi
 
 tar -C "${TMP_DIR}" -xzf "${TMP_DIR}/${ARCHIVE}"
