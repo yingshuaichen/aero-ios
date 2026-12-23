@@ -17,10 +17,12 @@ permissions:
 jobs:
   build-cmio-macos:
     name: Build macOS Universal CoreMediaIO Helper
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
 
       - name: Compile universal aero-ios-cmio
         run: ./scripts/build-cmio-universal.sh --output dist/aero-ios-cmio
@@ -38,6 +40,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
 
       - uses: actions/setup-go@v5
         with:
