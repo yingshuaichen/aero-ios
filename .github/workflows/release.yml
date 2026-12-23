@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag to build & publish (e.g. v0.3.0)"
+        required: true
+        default: "v0.3.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-cmio-macos:
+    name: Build macOS Universal CoreMediaIO Helper
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile universal aero-ios-cmio
+        run: ./scripts/build-cmio-universal.sh --output dist/aero-ios-cmio
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aero-ios-cmio-darwin-universal
+          path: dist/aero-ios-cmio
+          retention-days: 7
+
+  build-binaries:
+    name: Build 6-Platform Single-File Binaries
+    needs: build-cmio-macos
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: aero-ios-cmio-darwin-universal
+          path: dist/helpers
+
+      - name: Package all 6 platforms + SHA256SUMS.txt
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          VER="${TAG#v}"
+          chmod +x dist/helpers/aero-ios-cmio
+          mkdir -p release-assets
+
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            STAGE="$(mktemp -d)"
+            EXT=""
+            if [ "${GOOS}" = "windows" ]; then EXT=".exe"; fi
+
+            CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+              go build -trimpath -ldflags "-s -w -X main.version=${VER}" \
+              -o "${STAGE}/aero-ios${EXT}" ./cmd/aero-ios
+
+            cp LICENSE README.md README.zh-CN.md "${STAGE}/"
+            if [ "${GOOS}" = "darwin" ]; then
+              cp dist/helpers/aero-ios-cmio "${STAGE}/aero-ios-cmio"
+              chmod 0755 "${STAGE}/aero-ios-cmio"
+            fi
+
+            ARCHIVE="aero-ios-${TAG}-${GOOS}-${GOARCH}"
+            if [ "${GOOS}" = "windows" ]; then
+              (cd "${STAGE}" && zip -q -r "${GITHUB_WORKSPACE}/release-assets/${ARCHIVE}.zip" .)
+            else
+              tar -C "${STAGE}" -czf "release-assets/${ARCHIVE}.tar.gz" .
+            fi
+            rm -rf "${STAGE}"
+          done
+
+          (cd release-assets && sha256sum aero-ios-* > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+        run: |
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          gh release create "${TAG}" release-assets/* \
+            --title "aero-ios ${TAG}" \
+            --generate-notes

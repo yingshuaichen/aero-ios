@@ -179,9 +179,23 @@ func runMCP(ctx context.Context, args []string) int {
 		return printJSON(res)
 	}
 
+	fs := flag.NewFlagSet("aero-ios mcp", flag.ContinueOnError)
+	defaultServer := strings.TrimSpace(os.Getenv("AERO_IOS_SERVER_URL"))
+	if defaultServer == "" {
+		defaultServer = mcp.DefaultLocalServerURL
+	}
+	serverURL := fs.String("server", defaultServer, "Running aero-ios server URL to share USB/stream pool if available (env: AERO_IOS_SERVER_URL)")
+	direct := fs.Bool("direct", false, "Force headless direct USB/Simulator mode without probing running aero-ios up server")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
 	mgr := ios.NewManager(ios.ManagerConfig{EnableCMIO: runtime.GOOS == "darwin"})
 	srv := mcp.NewServer(version, mgr)
-	if err := srv.ServeStdio(ctx, os.Stdin, os.Stdout, os.Stderr); err != nil {
+	if err := srv.ServeStdioSmart(ctx, *serverURL, *direct, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "aero-ios mcp: %v\n", err)
 		return 1
 	}

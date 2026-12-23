@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  go-test-and-cross-compile:
+    name: Go Race Tests & Zero-CGO Cross-Compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Run full race test suite
+        run: go test -race -count=1 ./...
+
+      - name: Cross-compile zero-CGO binaries (6 targets)
+        run: |
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            echo "Building ${GOOS}/${GOARCH}..."
+            CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" go build -ldflags "-s -w" -o /dev/null ./cmd/aero-ios
+          done
+
+  macos-cmio-build:
+    name: macOS Universal CoreMediaIO Helper Build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Build universal arm64 + x86_64 CoreMediaIO helper
+        run: ./scripts/build-cmio-universal.sh --output bin/aero-ios-cmio
+
+      - name: Run Go race tests on macOS
+        run: go test -race -count=1 ./...

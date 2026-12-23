@@ -158,3 +158,39 @@ func TestServer_StreamableHTTPAndInstallConfig(t *testing.T) {
 		t.Fatalf("expected codex mcp.json written, err=%v raw=%s", err, string(raw))
 	}
 }
+
+func TestServer_ServeStdioSmart_AttachesToRunningServerAndFailsOver(t *testing.T) {
+	remoteCalls := 0
+	remoteSrv := NewServer("0.1.1-remote", &fakeBackend{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"name":"aero-ios","version":"0.1.1-remote"}`))
+	})
+	mux.HandleFunc("POST /api/v1/mcp", func(w http.ResponseWriter, r *http.Request) {
+		remoteCalls++
+		remoteSrv.ServeHTTP(w, r)
+	})
+	ts := httptest.NewServer(mux)
+
+	localSrv := NewServer("0.1.1-local", &fakeBackend{})
+	var stdout, stderr bytes.Buffer
+	stdin := `{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n"
+	if err := localSrv.ServeStdioSmart(context.Background(), ts.URL, false, strings.NewReader(stdin), &stdout, &stderr); err != nil {
+		t.Fatalf("ServeStdioSmart attached: %v", err)
+	}
+	if remoteCalls != 1 || !strings.Contains(stdout.String(), "0.1.1-remote") {
+		t.Fatalf("expected forwarding to running server (calls=%d): stdout=%s stderr=%s", remoteCalls, stdout.String(), stderr.String())
+	}
+
+	// Shut down remote server and verify transparent headless fallback!
+	ts.Close()
+	stdout.Reset()
+	stderr.Reset()
+	if err := localSrv.ServeStdioSmart(context.Background(), ts.URL, false, strings.NewReader(stdin), &stdout, &stderr); err != nil {
+		t.Fatalf("ServeStdioSmart headless fallback: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "0.1.1-local") {
+		t.Fatalf("expected local headless fallback response, got: %s", stdout.String())
+	}
+}
