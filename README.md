@@ -198,10 +198,20 @@ aero-ios/
 ├── pkg/protocol/         # 12-byte big-endian binary media/control frame wire protocol
 ├── pkg/ios/              # Pure-Go iOS 15–27+ & Simulator SDK (usbmuxd/RSD/DTX/axAudit/CoreDevice/CMIO/WDA/HID)
 ├── pkg/streampool/       # Multi-tab 60fps H.264 + 48kHz audio fan-out pool (GOP cache + per-viewer backpressure)
-├── pkg/mcp/              # Built-in 18-tool iOS MCP Server (stdio + Streamable HTTP) & IDE config installer
+├── pkg/mcp/              # Built-in 23-tool iOS MCP Server (stdio + smart proxy + Streamable HTTP) & IDE installer
 ├── pkg/server/           # REST API, WebSocket multi-tab stream endpoint & embedded WebCodecs Remote Studio
 └── tools/ios-cmio-stream # macOS Universal CoreMediaIO 60fps VideoToolbox H.264 + 48kHz PCM helper (Swift)
 ```
+
+---
+
+## Aero Open-Source Mobile Engine Family
+
+| Project | Target OS | Highlights |
+| :--- | :--- | :--- |
+| **[aero-ios](https://github.com/yingshuaichen/aero-ios)** | **iOS 15–27+ &amp; Simulators** | Pure-Go `usbmuxd` + CoreMediaIO 60fps H.264/48kHz audio + RSD/DTX + WDA + WebKit + 23-tool MCP |
+| **[aero-harmony](https://github.com/yingshuaichen/aero-harmony)** | **HarmonyOS NEXT (API 12+)** | Pure-Go `hdc` + `uitest` daemon RPC + ArkWeb CDP + foldable adaptation + 23-tool MCP |
+| **[aero-android](https://github.com/yingshuaichen/aero-android)** | **Android 5–16+** | Pure-Go ADB Smart Socket + 60fps Scrcpy + zero-install `aero-u2.dex` + IME + WebView CDP + 24-tool MCP |
 
 ---
 

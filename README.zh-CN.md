@@ -187,10 +187,20 @@ aero-ios/
 ├── pkg/protocol/         # 12 字节大端二进制媒体/控制帧协议
 ├── pkg/ios/              # 纯 Go iOS 15–27+ 与模拟器 SDK（usbmuxd/RSD/DTX/axAudit/CoreDevice/CMIO/WDA/HID）
 ├── pkg/streampool/       # 多标签 60fps H.264 + 48kHz 音频流池（GOP 缓存 + 单观看者有界背压）
-├── pkg/mcp/              # 内置 18 工具 iOS MCP Server（stdio + Streamable HTTP）与 IDE 一键安装
+├── pkg/mcp/              # 内置 23 工具 iOS MCP Server（stdio + 智能代理 + Streamable HTTP）与 IDE 一键安装
 ├── pkg/server/           # REST API、多标签 WebSocket 流接口与内嵌 WebCodecs 远控台
 └── tools/ios-cmio-stream # macOS 通用 CoreMediaIO 60fps VideoToolbox H.264 + 48kHz PCM 采集助手（Swift）
 ```
+
+---
+
+## Aero 开源移动底层驱动矩阵
+
+| 项目 | 目标平台 | 核心能力 |
+| :--- | :--- | :--- |
+| **[aero-ios](https://github.com/yingshuaichen/aero-ios)** | **iOS 15–27+ 与模拟器** | 纯 Go `usbmuxd` + CoreMediaIO 60fps/48kHz 音视频流池 + RSD/DTX + WDA + WebKit + 23 工具 MCP |
+| **[aero-harmony](https://github.com/yingshuaichen/aero-harmony)** | **HarmonyOS NEXT (API 12+)** | 纯 Go `hdc` + `uitest` 长连接 RPC + ArkWeb CDP + 折叠屏自适应 + 23 工具 MCP |
+| **[aero-android](https://github.com/yingshuaichen/aero-android)** | **Android 5–16+** | 纯 Go ADB Smart Socket + 60fps Scrcpy + 零装包常驻 `aero-u2.dex` + IME + WebView CDP + 24 工具 MCP |
 
 ---
 
