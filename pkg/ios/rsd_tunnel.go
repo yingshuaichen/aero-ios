@@ -306,7 +306,16 @@ func writeZeroPad4(buf *bytes.Buffer, n int) {
 	}
 }
 
+const maxXPCDecodeDepth = 64
+
 func readXPCValue(data []byte) (any, int, error) {
+	return readXPCValueDepth(data, 0)
+}
+
+func readXPCValueDepth(data []byte, depth int) (any, int, error) {
+	if depth > maxXPCDecodeDepth {
+		return nil, 0, errors.New("xpc: maximum nesting depth exceeded")
+	}
 	if len(data) < 4 {
 		return nil, 0, errors.New("xpc: truncated type tag")
 	}
@@ -351,39 +360,44 @@ func readXPCValue(data []byte) (any, int, error) {
 		if len(data) < off+4 {
 			return nil, 0, errors.New("xpc: truncated string len")
 		}
-		n := int(binary.LittleEndian.Uint32(data[off : off+4]))
+		rawLen := binary.LittleEndian.Uint32(data[off : off+4])
 		off += 4
-		padded := align4(n)
-		if len(data) < off+padded {
+		padded := (uint64(rawLen) + 3) &^ 3
+		if padded > uint64(len(data)-off) {
 			return nil, 0, errors.New("xpc: truncated string body")
 		}
+		n := int(rawLen)
 		s := string(bytes.TrimRight(data[off:off+n], "\x00"))
-		return s, off + padded, nil
+		return s, off + int(padded), nil
 	case xpcTypeData:
 		if len(data) < off+4 {
 			return nil, 0, errors.New("xpc: truncated data len")
 		}
-		n := int(binary.LittleEndian.Uint32(data[off : off+4]))
+		rawLen := binary.LittleEndian.Uint32(data[off : off+4])
 		off += 4
-		padded := align4(n)
-		if len(data) < off+padded {
+		padded := (uint64(rawLen) + 3) &^ 3
+		if padded > uint64(len(data)-off) {
 			return nil, 0, errors.New("xpc: truncated data body")
 		}
-		return append([]byte(nil), data[off:off+n]...), off + padded, nil
+		n := int(rawLen)
+		return append([]byte(nil), data[off:off+n]...), off + int(padded), nil
 	case xpcTypeArray:
 		if len(data) < off+8 {
 			return nil, 0, errors.New("xpc: truncated array header")
 		}
-		byteLen := int(binary.LittleEndian.Uint32(data[off : off+4]))
-		count := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
-		end := off + 4 + byteLen
-		if byteLen < 4 || end > len(data) || count < 0 || count > (end-(off+8))/4 {
+		byteLen := binary.LittleEndian.Uint32(data[off : off+4])
+		count := binary.LittleEndian.Uint32(data[off+4 : off+8])
+		if byteLen < 4 || uint64(byteLen) > uint64(len(data)-(off+4)) {
+			return nil, 0, errors.New("xpc: invalid array bounds")
+		}
+		end := off + 4 + int(byteLen)
+		if int(count) > (end-(off+8))/4 {
 			return nil, 0, errors.New("xpc: invalid array bounds")
 		}
 		cur := off + 8
-		arr := make([]any, 0, min(count, 4096))
-		for i := 0; i < count; i++ {
-			v, consumed, err := readXPCValue(data[cur:end])
+		arr := make([]any, 0, min(int(count), 4096))
+		for i := 0; i < int(count); i++ {
+			v, consumed, err := readXPCValueDepth(data[cur:end], depth+1)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -395,22 +409,29 @@ func readXPCValue(data []byte) (any, int, error) {
 		if len(data) < off+8 {
 			return nil, 0, errors.New("xpc: truncated dict header")
 		}
-		byteLen := int(binary.LittleEndian.Uint32(data[off : off+4]))
-		count := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
-		end := off + 4 + byteLen
-		if byteLen < 4 || end > len(data) || count < 0 || count > (end-(off+8))/8 {
+		byteLen := binary.LittleEndian.Uint32(data[off : off+4])
+		count := binary.LittleEndian.Uint32(data[off+4 : off+8])
+		if byteLen < 4 || uint64(byteLen) > uint64(len(data)-(off+4)) {
+			return nil, 0, errors.New("xpc: invalid dict bounds")
+		}
+		end := off + 4 + int(byteLen)
+		if int(count) > (end-(off+8))/8 {
 			return nil, 0, errors.New("xpc: invalid dict bounds")
 		}
 		cur := off + 8
-		dict := make(map[string]any, min(count, 4096))
-		for i := 0; i < count; i++ {
+		dict := make(map[string]any, min(int(count), 4096))
+		for i := 0; i < int(count); i++ {
 			nulIdx := bytes.IndexByte(data[cur:end], 0)
 			if nulIdx < 0 {
 				return nil, 0, errors.New("xpc: unterminated dict key")
 			}
 			key := string(data[cur : cur+nulIdx])
-			cur += align4(nulIdx + 1)
-			v, consumed, err := readXPCValue(data[cur:end])
+			keyStep := align4(nulIdx + 1)
+			if keyStep > end-cur {
+				return nil, 0, errors.New("xpc: truncated dict key padding")
+			}
+			cur += keyStep
+			v, consumed, err := readXPCValueDepth(data[cur:end], depth+1)
 			if err != nil {
 				return nil, 0, err
 			}

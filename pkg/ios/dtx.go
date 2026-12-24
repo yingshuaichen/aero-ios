@@ -437,10 +437,11 @@ func decodeDTXAux(data []byte) []any {
 	}
 	totalLen := binary.LittleEndian.Uint64(data[8:16])
 	pos := 16
-	end := 16 + int(totalLen)
-	if end > len(data) {
-		end = len(data)
+	rem := uint64(len(data) - 16)
+	if totalLen > rem {
+		totalLen = rem
 	}
+	end := 16 + int(totalLen)
 	var out []any
 	for pos+8 <= end {
 		keyType := binary.LittleEndian.Uint32(data[pos : pos+4])
@@ -450,8 +451,12 @@ func decodeDTXAux(data []byte) []any {
 			if pos+4 > end {
 				break
 			}
-			kLen := int(binary.LittleEndian.Uint32(data[pos : pos+4]))
-			pos += 4 + kLen
+			kLen := binary.LittleEndian.Uint32(data[pos : pos+4])
+			pos += 4
+			if uint64(kLen) > uint64(end-pos) {
+				break
+			}
+			pos += int(kLen)
 			if pos+4 > end {
 				break
 			}
@@ -463,15 +468,15 @@ func decodeDTXAux(data []byte) []any {
 			if pos+4 > end {
 				return out
 			}
-			vLen := int(binary.LittleEndian.Uint32(data[pos : pos+4]))
+			vLen := binary.LittleEndian.Uint32(data[pos : pos+4])
 			pos += 4
-			if pos+vLen > end {
+			if uint64(vLen) > uint64(end-pos) {
 				return out
 			}
-			if val, err := unarchiveNSKeyedObject(data[pos : pos+vLen]); err == nil {
+			if val, err := unarchiveNSKeyedObject(data[pos : pos+int(vLen)]); err == nil {
 				out = append(out, val)
 			}
-			pos += vLen
+			pos += int(vLen)
 		case dtxAuxTypeInt32:
 			if pos+4 > end {
 				return out

@@ -587,7 +587,19 @@ func DecodePlist(raw []byte) (map[string]any, error) {
 	}
 }
 
+const (
+	maxPlistNestingDepth   = 64
+	maxBplistDecodedNodes  = 100_000
+)
+
 func decodeXMLPlistElement(dec *xml.Decoder, start xml.StartElement) (any, error) {
+	return decodeXMLPlistElementDepth(dec, start, 0)
+}
+
+func decodeXMLPlistElementDepth(dec *xml.Decoder, start xml.StartElement, depth int) (any, error) {
+	if depth > maxPlistNestingDepth {
+		return nil, errors.New("plist xml: maximum nesting depth exceeded")
+	}
 	switch start.Name.Local {
 	case "dict":
 		out := make(map[string]any)
@@ -613,7 +625,7 @@ func decodeXMLPlistElement(dec *xml.Decoder, start xml.StartElement) (any, error
 					hasKey = true
 					continue
 				}
-				v, err := decodeXMLPlistElement(dec, t)
+				v, err := decodeXMLPlistElementDepth(dec, t, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -637,7 +649,7 @@ func decodeXMLPlistElement(dec *xml.Decoder, start xml.StartElement) (any, error
 					return arr, nil
 				}
 			case xml.StartElement:
-				elem, err := decodeXMLPlistElement(dec, t)
+				elem, err := decodeXMLPlistElementDepth(dec, t, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -729,14 +741,8 @@ func decodeBinaryPlist(data []byte) (any, error) {
 	if offsetIntSize < 1 || offsetIntSize > 8 || objectRefSize < 1 || objectRefSize > 8 {
 		return nil, errors.New("bplist: unsupported int/ref size")
 	}
-	if numObjects <= 0 || topObject < 0 || topObject >= numObjects {
+	if numObjects <= 0 || numObjects > 1<<20 || topObject < 0 || topObject >= numObjects {
 		return nil, errors.New("bplist: invalid object counts")
-	}
-	if offsetIntSize < 1 || offsetIntSize > 8 || objectRefSize < 1 || objectRefSize > 8 {
-		return nil, errors.New("bplist: invalid integer widths in trailer")
-	}
-	if numObjects < 0 || numObjects > 1<<20 {
-		return nil, errors.New("bplist: object count out of bounds")
 	}
 	if offsetTableStart < 8 || uint64(offsetTableStart)+uint64(numObjects)*uint64(offsetIntSize) > uint64(len(data)-32) {
 		return nil, errors.New("bplist: invalid offset table bounds")
@@ -763,8 +769,16 @@ func decodeBinaryPlist(data []byte) (any, error) {
 	}
 
 	visited := make(map[int]bool)
-	var decodeObj func(idx int) (any, error)
-	decodeObj = func(idx int) (any, error) {
+	decodedNodes := 0
+	var decodeObj func(idx int, depth int) (any, error)
+	decodeObj = func(idx int, depth int) (any, error) {
+		if depth > maxPlistNestingDepth {
+			return nil, errors.New("bplist: maximum nesting depth exceeded")
+		}
+		decodedNodes++
+		if decodedNodes > maxBplistDecodedNodes {
+			return nil, errors.New("bplist: decoded object budget exceeded")
+		}
 		if idx < 0 || idx >= numObjects {
 			return nil, fmt.Errorf("bplist: invalid object ref %d", idx)
 		}
@@ -878,7 +892,7 @@ func decodeBinaryPlist(data []byte) (any, error) {
 				if rErr != nil {
 					return nil, rErr
 				}
-				elem, dErr := decodeObj(ref)
+				elem, dErr := decodeObj(ref, depth+1)
 				if dErr != nil {
 					return nil, dErr
 				}
@@ -887,7 +901,7 @@ func decodeBinaryPlist(data []byte) (any, error) {
 			return arr, nil
 		case 0xd:
 			cnt, nextPos, err := readCount()
-			if err != nil || nextPos+2*cnt*objectRefSize > len(data) {
+			if err != nil || cnt < 0 || cnt > (len(data)-nextPos)/(2*objectRefSize) {
 				return nil, errors.New("bplist: dict out of range")
 			}
 			dict := make(map[string]any, cnt)
@@ -898,8 +912,8 @@ func decodeBinaryPlist(data []byte) (any, error) {
 				if err1 != nil || err2 != nil {
 					return nil, errors.New("bplist: dict ref error")
 				}
-				kObj, err1 := decodeObj(kRef)
-				vObj, err2 := decodeObj(vRef)
+				kObj, err1 := decodeObj(kRef, depth+1)
+				vObj, err2 := decodeObj(vRef, depth+1)
 				if err1 != nil || err2 != nil {
 					return nil, errors.New("bplist: dict entry decode error")
 				}
@@ -913,7 +927,7 @@ func decodeBinaryPlist(data []byte) (any, error) {
 		}
 	}
 
-	return decodeObj(topObject)
+	return decodeObj(topObject, 0)
 }
 
 func asString(v any) string {
