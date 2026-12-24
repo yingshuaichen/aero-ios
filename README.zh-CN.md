@@ -59,11 +59,29 @@
 
 ## 快速上手
 
-### 1. 一行安装或源码编译
+### 1. 多种安装方式（`npx` / Homebrew / Scoop / 一键脚本 / Go）
 
 ```bash
-# macOS & Linux（内置 SHA-256 校验，macOS 自动一并安装 60fps CoreMediaIO 通用助手）
+# 方式 A：npx 零安装直启（macOS 自动内嵌 60fps CoreMediaIO 通用助手！）
+npx -y aero-ios up
+# 国内加速源：
+npx --registry=https://registry.npmmirror.com -y aero-ios up
+
+# 方式 B：Homebrew（macOS / Linux）
+brew install yingshuaichen/tap/aero-ios
+
+# 方式 C：Windows Scoop
+scoop bucket add aerotest https://github.com/yingshuaichen/scoop-bucket
+scoop install aero-ios
+
+# 方式 D：一键脚本（macOS / Linux，内置 SHA-256 校验与国内镜像自动兜底）
 curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aero-ios/main/scripts/install.sh | sh
+
+# 方式 E：Windows PowerShell
+irm https://raw.githubusercontent.com/yingshuaichen/aero-ios/main/scripts/install.ps1 | iex
+
+# 方式 F：Go 直接安装（国内可配 GOPROXY=https://goproxy.cn,direct）
+go install github.com/yingshuaichen/aero-ios/cmd/aero-ios@latest
 ```
 
 或从源码编译：
@@ -79,27 +97,32 @@ make build
 ./scripts/build-cmio-universal.sh --install
 ```
 
-### 2. 一行接入 AI 编程工具（Codex / Claude Code / Antigravity）
+### 2. 一行接入国内外主流 AI 编程工具与 MCP 客户端
 
 `aero-ios mcp` 会自动探测本机是否正在运行 `aero-ios up`——**有则透明复用共享 USB/流池（边在浏览器 60fps 围观 AI 操作边避免 USB 抢占）**，没有则无缝无头直连真机与模拟器：
 
 ```bash
-aero-ios mcp install --client codex
-aero-ios mcp install --client claude-code
-aero-ios mcp install --client antigravity
+# 支持：cursor | claude-code | claude-desktop | codex | antigravity | trae | trae-cn |
+#      windsurf | vscode | cline | roo-code | kiro | gemini-cli | qwen-code | opencode | cherry-studio
+# 加上 --npx 可直接写入零路径依赖的 npx 启动配置
+npx -y aero-ios mcp install --client cursor --npx
+npx -y aero-ios mcp install --client claude-code --npx
+npx -y aero-ios mcp install --client trae-cn --npx
+npx -y aero-ios mcp install --client antigravity --npx
+npx -y aero-ios mcp install --client windsurf --npx
 
-# 安装官方 SKILL.md，让 AI 掌握 #E1 编号与防弹窗误触规范
-aero-ios skill install --target codex
+# 安装官方 SKILL.md（支持 codex | claude-code | antigravity | cursor | trae | windsurf | gemini-cli | qwen-code | opencode | agents | dir）
+npx -y aero-ios skill install --target agents
 ```
 
-也可直接粘贴到任意 MCP 客户端 JSON 配置中：
+也可直接复制零安装 MCP JSON 粘贴到任意客户端（Cursor、Claude Desktop、Trae / Trae CN、Windsurf、Cline、Cherry Studio 等）：
 
 ```json
 {
   "mcpServers": {
     "aero-ios": {
-      "command": "/path/to/aero-ios",
-      "args": ["mcp"]
+      "command": "npx",
+      "args": ["-y", "aero-ios", "mcp"]
     }
   }
 }

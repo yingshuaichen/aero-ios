@@ -1,0 +1,22 @@
+{
+  "name": "aero-ios-win32-x64",
+  "version": "0.3.2",
+  "description": "Precompiled aero-ios binary for Windows x64 (amd64)",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/yingshuaichen/aero-ios",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yingshuaichen/aero-ios.git"
+  },
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin",
+    "LICENSE"
+  ],
+  "preferUnplugged": true
+}

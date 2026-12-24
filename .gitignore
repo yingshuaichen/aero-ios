@@ -2,3 +2,7 @@ bin/
 *.test
 *.out
 .DS_Store
+packages/npm/platforms/*/bin/
+packages/npm/platforms/*/LICENSE
+packages/npm/aero-ios/LICENSE
+packages/npm/aero-ios/checksums.json

@@ -1,0 +1,22 @@
+{
+  "name": "aero-ios-darwin-arm64",
+  "version": "0.3.2",
+  "description": "Precompiled aero-ios binary for macOS Apple Silicon (arm64)",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/yingshuaichen/aero-ios",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yingshuaichen/aero-ios.git"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin",
+    "LICENSE"
+  ],
+  "preferUnplugged": true
+}

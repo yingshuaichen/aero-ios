@@ -1,0 +1,45 @@
+{
+  "name": "aero-ios",
+  "version": "0.3.2",
+  "description": "Pure-Go iOS 15-27+ & Xcode Simulator control engine: 60fps H.264 + 48kHz audio multi-tab WebCodecs remote, CLI & 23-tool MCP server",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/yingshuaichen/aero-ios",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yingshuaichen/aero-ios.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yingshuaichen/aero-ios/issues"
+  },
+  "bin": {
+    "aero-ios": "bin/aero-ios.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "README.md",
+    "LICENSE",
+    "checksums.json"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "ios",
+    "iphone",
+    "simulator",
+    "mcp",
+    "ai-agent",
+    "automation",
+    "remote-control",
+    "webcodecs",
+    "wda",
+    "aerotest"
+  ],
+  "optionalDependencies": {
+    "aero-ios-darwin-arm64": "0.3.2",
+    "aero-ios-darwin-x64": "0.3.2",
+    "aero-ios-linux-x64": "0.3.2",
+    "aero-ios-linux-arm64": "0.3.2"
+  }
+}

@@ -23,7 +23,7 @@ import (
 )
 
 // version can be overridden at build time via -ldflags "-X main.version=0.3.1".
-var version = "0.3.1"
+var version = "0.3.2"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -167,10 +167,11 @@ func runServe(ctx context.Context, args []string) int {
 func runMCP(ctx context.Context, args []string) int {
 	if len(args) > 0 && strings.EqualFold(args[0], "install") {
 		fs := flag.NewFlagSet("aero-ios mcp install", flag.ContinueOnError)
-		client := fs.String("client", "print", "Target client: codex | claude-code | claude-desktop | antigravity | cursor | trae | print")
+		client := fs.String("client", "print", "Target client: "+mcp.SupportedMCPClients)
 		configPath := fs.String("config", "", "Explicit target MCP JSON config file path")
 		name := fs.String("name", "aero-ios", "Entry name under mcpServers")
 		dryRun := fs.Bool("dry-run", false, "Preview without modifying files")
+		useNPX := fs.Bool("npx", false, "Register portable 'npx -y aero-ios mcp' command instead of absolute binary path")
 		if err := fs.Parse(args[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return 0
@@ -182,6 +183,7 @@ func runMCP(ctx context.Context, args []string) int {
 			ConfigPath: *configPath,
 			Name:       *name,
 			DryRun:     *dryRun,
+			UseNPX:     *useNPX,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "aero-ios mcp install: %v\n", err)
@@ -593,11 +595,11 @@ func runCrashes(ctx context.Context, args []string) int {
 
 func runSkill(args []string) int {
 	if len(args) == 0 || !strings.EqualFold(args[0], "install") {
-		fmt.Fprintln(os.Stderr, "usage: aero-ios skill install --target <codex|claude-code|antigravity|cursor|trae|dir> [--dir <path>]")
+		fmt.Fprintln(os.Stderr, "usage: aero-ios skill install --target <"+mcp.SupportedSkillTargets+"> [--dir <path>]")
 		return 2
 	}
 	fs := flag.NewFlagSet("aero-ios skill install", flag.ContinueOnError)
-	target := fs.String("target", "", "AI tool target: codex | claude-code | antigravity | cursor | trae | dir")
+	target := fs.String("target", "", "AI tool target: "+mcp.SupportedSkillTargets)
 	dir := fs.String("dir", "", "Target directory when --target=dir")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
@@ -770,8 +772,8 @@ func printUsage() {
 Usage:
   aero-ios up [--listen 127.0.0.1:8787] [--no-open]   Start 60fps WebCodecs + 48kHz Audio Remote UI, Multi-Tab Pool, Grid Wall & HTTP MCP
   aero-ios mcp [--server URL] [--direct]              Run stdio MCP Server (auto-shares running 'aero-ios up' pool or runs headless)
-  aero-ios mcp install --client <codex|claude-code|antigravity|cursor|trae|print>
-  aero-ios skill install --target <codex|claude-code|antigravity|cursor|trae|dir>
+  aero-ios mcp install --client <cursor|claude-code|codex|antigravity|trae|trae-cn|windsurf|vscode|cline|roo-code|kiro|gemini-cli|qwen-code|opencode|cherry-studio|print> [--npx]
+  aero-ios skill install --target <codex|claude-code|antigravity|cursor|trae|windsurf|gemini-cli|qwen-code|opencode|agents|dir>
   aero-ios devices [--json]                           List attached iOS physical devices & booted Xcode Simulators
   aero-ios doctor [--json]                            Check usbmuxd, CoreMediaIO helper, xcrun & online devices
   aero-ios status [--serial UDID]                     Inspect active zero-WDA / CoreDevice / CMIO / WDA engine status

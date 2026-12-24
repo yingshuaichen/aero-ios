@@ -59,11 +59,28 @@ Launch the embedded WebCodecs studio with a single command — open multiple tab
 
 ## Quick Start
 
-### 1. One-Line Install or Build from Source
+### 1. Install via `npx` / Homebrew / Scoop / One-Line Script / Go
 
 ```bash
-# macOS & Linux (auto-installs universal macOS 60fps CoreMediaIO helper with SHA-256 verification)
+# Option A: Zero-install via npx (macOS bundles 60fps CoreMediaIO helper automatically!)
+npx -y aero-ios up
+# China mirror: npx --registry=https://registry.npmmirror.com -y aero-ios up
+
+# Option B: Homebrew (macOS & Linux)
+brew install yingshuaichen/tap/aero-ios
+
+# Option C: Scoop (Windows)
+scoop bucket add aerotest https://github.com/yingshuaichen/scoop-bucket
+scoop install aero-ios
+
+# Option D: One-line script (macOS / Linux, SHA-256 verified + auto China mirror fallback)
 curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aero-ios/main/scripts/install.sh | sh
+
+# Option E: Windows PowerShell
+irm https://raw.githubusercontent.com/yingshuaichen/aero-ios/main/scripts/install.ps1 | iex
+
+# Option F: Go install (requires Go 1.24+)
+go install github.com/yingshuaichen/aero-ios/cmd/aero-ios@latest
 ```
 
 Or build from source:
@@ -79,28 +96,32 @@ make build
 ./scripts/build-cmio-universal.sh --install
 ```
 
-### 2. Connect AI Coding Agents (`Codex` / `Claude Code` / `Antigravity`)
+### 2. Connect AI Coding Agents (Global &amp; Domestic MCP Clients)
 
 `aero-ios mcp` automatically attaches to a running `aero-ios up` instance (sharing the live USB/CoreMediaIO stream pool so you watch AI live at 60fps with zero USB contention), or runs headless directly when no web server is active:
 
 ```bash
-# Auto-backup existing config and register aero-ios MCP
-aero-ios mcp install --client codex
-aero-ios mcp install --client claude-code
-aero-ios mcp install --client antigravity
+# Auto-backup existing config and register aero-ios MCP (add --npx for portable zero-install config)
+# Supported clients: cursor | claude-code | claude-desktop | codex | antigravity | trae | trae-cn |
+#                    windsurf | vscode | cline | roo-code | kiro | gemini-cli | qwen-code | opencode | cherry-studio
+npx -y aero-ios mcp install --client cursor --npx
+npx -y aero-ios mcp install --client claude-code --npx
+npx -y aero-ios mcp install --client trae-cn --npx
+npx -y aero-ios mcp install --client antigravity --npx
+npx -y aero-ios mcp install --client windsurf --npx
 
-# Install the official SKILL.md so your agent masters #E1 refs & STALE_SNAPSHOT popup guard
-aero-ios skill install --target codex
+# Install the official SKILL.md (codex | claude-code | antigravity | cursor | trae | windsurf | gemini-cli | qwen-code | opencode | agents | dir)
+npx -y aero-ios skill install --target agents
 ```
 
-Or add manually to your MCP client JSON:
+Or paste the zero-install MCP JSON directly into any MCP host (Cursor, Claude Desktop, Trae, Windsurf, Cline, Cherry Studio, etc.):
 
 ```json
 {
   "mcpServers": {
     "aero-ios": {
-      "command": "/path/to/aero-ios",
-      "args": ["mcp"]
+      "command": "npx",
+      "args": ["-y", "aero-ios", "mcp"]
     }
   }
 }

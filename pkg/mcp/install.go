@@ -10,14 +10,18 @@ import (
 	"strings"
 )
 
+// SupportedMCPClients lists all global & domestic AI coding tools supported by `aero-ios mcp install`.
+const SupportedMCPClients = "codex | claude-code | claude-desktop | antigravity | cursor | trae | trae-cn | windsurf | vscode | cline | roo-code | kiro | gemini-cli | qwen-code | opencode | cherry-studio | print"
+
 // InstallOptions controls `aero-ios mcp install`.
 type InstallOptions struct {
-	Client     string // codex | claude-code | claude-desktop | antigravity | cursor | trae | print
+	Client     string
 	BinaryPath string
 	ConfigPath string
 	Name       string
 	HomeDir    string
 	DryRun     bool
+	UseNPX     bool
 }
 
 // InstallResult reports the target config file written or previewed.
@@ -27,10 +31,11 @@ type InstallResult struct {
 	BackupPath string         `json:"backupPath,omitempty"`
 	DryRun     bool           `json:"dryRun"`
 	Entry      map[string]any `json:"entry"`
+	ConfigKey  string         `json:"configKey,omitempty"`
 }
 
 // InstallClientConfig registers `aero-ios mcp` into a supported AI coding tool's MCP config file
-// (backing up any existing file before writing).
+// (backing up any existing file before atomic write).
 func InstallClientConfig(opts InstallOptions) (InstallResult, error) {
 	client := strings.ToLower(strings.TrimSpace(opts.Client))
 	if client == "" {
@@ -40,26 +45,70 @@ func InstallClientConfig(opts InstallOptions) (InstallResult, error) {
 	if name == "" {
 		name = "aero-ios"
 	}
-	bin := strings.TrimSpace(opts.BinaryPath)
-	if bin == "" {
-		if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
-			if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil {
-				bin = resolved
-			} else {
-				bin = exe
+
+	var entry map[string]any
+	configKey := "mcpServers"
+
+	if opts.UseNPX {
+		switch client {
+		case "opencode":
+			configKey = "mcp"
+			entry = map[string]any{
+				"type":    "local",
+				"command": []string{"npx", "-y", "aero-ios", "mcp"},
+				"enabled": true,
 			}
-		} else {
-			bin = "aero-ios"
+		case "vscode":
+			configKey = "servers"
+			entry = map[string]any{
+				"type":    "stdio",
+				"command": "npx",
+				"args":    []string{"-y", "aero-ios", "mcp"},
+			}
+		default:
+			entry = map[string]any{
+				"command": "npx",
+				"args":    []string{"-y", "aero-ios", "mcp"},
+			}
+		}
+	} else {
+		bin := strings.TrimSpace(opts.BinaryPath)
+		if bin == "" {
+			if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+				if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil {
+					bin = resolved
+				} else {
+					bin = exe
+				}
+			} else {
+				bin = "aero-ios"
+			}
+		}
+		switch client {
+		case "opencode":
+			configKey = "mcp"
+			entry = map[string]any{
+				"type":    "local",
+				"command": []string{bin, "mcp"},
+				"enabled": true,
+			}
+		case "vscode":
+			configKey = "servers"
+			entry = map[string]any{
+				"type":    "stdio",
+				"command": bin,
+				"args":    []string{"mcp"},
+			}
+		default:
+			entry = map[string]any{
+				"command": bin,
+				"args":    []string{"mcp"},
+			}
 		}
 	}
 
-	entry := map[string]any{
-		"command": bin,
-		"args":    []string{"mcp"},
-	}
-
-	if client == "print" && strings.TrimSpace(opts.ConfigPath) == "" {
-		return InstallResult{Client: "print", DryRun: true, Entry: entry}, nil
+	if (client == "print" || client == "cherry-studio") && strings.TrimSpace(opts.ConfigPath) == "" {
+		return InstallResult{Client: client, DryRun: true, Entry: entry, ConfigKey: configKey}, nil
 	}
 
 	targetPath, err := resolveClientConfigPath(client, opts.ConfigPath, opts.HomeDir)
@@ -76,18 +125,19 @@ func InstallClientConfig(opts InstallOptions) (InstallResult, error) {
 		}
 	}
 
-	servers, _ := root["mcpServers"].(map[string]any)
+	servers, _ := root[configKey].(map[string]any)
 	if servers == nil {
 		servers = map[string]any{}
 	}
 	servers[name] = entry
-	root["mcpServers"] = servers
+	root[configKey] = servers
 
 	res := InstallResult{
 		Client:     client,
 		TargetPath: targetPath,
 		DryRun:     opts.DryRun,
 		Entry:      entry,
+		ConfigKey:  configKey,
 	}
 	if opts.DryRun {
 		return res, nil
@@ -133,6 +183,19 @@ func InstallClientConfig(opts InstallOptions) (InstallResult, error) {
 	return res, nil
 }
 
+func appSupportDir(home string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support")
+	}
+	if runtime.GOOS == "windows" {
+		if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+			return cfgDir
+		}
+		return filepath.Join(home, "AppData", "Roaming")
+	}
+	return filepath.Join(home, ".config")
+}
+
 func resolveClientConfigPath(client, override, homeOverride string) (string, error) {
 	if strings.TrimSpace(override) != "" {
 		return strings.TrimSpace(override), nil
@@ -145,29 +208,39 @@ func resolveClientConfigPath(client, override, homeOverride string) (string, err
 			return "", errors.New("cannot resolve home directory; pass --config <path>")
 		}
 	}
+	appDir := appSupportDir(home)
 	switch client {
 	case "codex":
 		return filepath.Join(home, ".codex", "mcp.json"), nil
-	case "claude-code":
+	case "claude-code", "claude":
 		return filepath.Join(home, ".claude.json"), nil
 	case "claude-desktop":
-		if runtime.GOOS == "darwin" {
-			return filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"), nil
-		}
-		if runtime.GOOS == "windows" {
-			if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
-				return filepath.Join(cfgDir, "Claude", "claude_desktop_config.json"), nil
-			}
-			return filepath.Join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json"), nil
-		}
-		return filepath.Join(home, ".config", "Claude", "claude_desktop_config.json"), nil
+		return filepath.Join(appDir, "Claude", "claude_desktop_config.json"), nil
 	case "antigravity":
 		return filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), nil
 	case "cursor":
 		return filepath.Join(home, ".cursor", "mcp.json"), nil
 	case "trae":
 		return filepath.Join(home, ".trae", "mcp.json"), nil
+	case "trae-cn":
+		return filepath.Join(appDir, "Trae CN", "User", "mcp.json"), nil
+	case "windsurf":
+		return filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"), nil
+	case "vscode":
+		return filepath.Join(appDir, "Code", "User", "mcp.json"), nil
+	case "cline":
+		return filepath.Join(appDir, "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"), nil
+	case "roo-code":
+		return filepath.Join(appDir, "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "mcp_settings.json"), nil
+	case "kiro":
+		return filepath.Join(home, ".kiro", "settings", "mcp.json"), nil
+	case "gemini-cli":
+		return filepath.Join(home, ".gemini", "settings.json"), nil
+	case "qwen-code":
+		return filepath.Join(home, ".qwen", "settings.json"), nil
+	case "opencode":
+		return filepath.Join(home, ".config", "opencode", "opencode.json"), nil
 	default:
-		return "", fmt.Errorf("unsupported --client %q (expected codex, claude-code, claude-desktop, antigravity, cursor, trae, or print)", client)
+		return "", fmt.Errorf("unsupported --client %q (expected %s)", client, SupportedMCPClients)
 	}
 }
