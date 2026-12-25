@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:AERO_IOS_REPO) { $env:AERO_IOS_REPO } else { "yingshuaichen/aero-ios" }
 $InstallDir = if ($env:AERO_IOS_INSTALL_DIR) { $env:AERO_IOS_INSTALL_DIR } else { Join-Path $HOME ".local\bin" }
-$FallbackVersion = "v0.3.2"
+$FallbackVersion = "v0.3.3"
 $MirrorHost = if ($env:AERO_IOS_MIRROR) { $env:AERO_IOS_MIRROR.TrimEnd("/") } else { "https://gh-proxy.com/https://github.com" }
 $Arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { "arm64" } else { "amd64" }
 

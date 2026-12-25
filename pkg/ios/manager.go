@@ -2,6 +2,7 @@ package ios
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -286,6 +287,37 @@ func (m *Manager) TapRef(ctx context.Context, serial, ref, expectedSnapshotID st
 	return el, err
 }
 
+// InputRef types `text` into the currently focused field on `serial`, optionally tapping compact element `ref`
+// first to focus it and/or verifying `expectedSnapshotID` against a fresh hierarchy dump before acting.
+func (m *Manager) InputRef(ctx context.Context, serial, ref, expectedSnapshotID, text string) error {
+	if text == "" {
+		return errors.New("ios: input text must not be empty")
+	}
+	dev, err := m.ResolveDevice(ctx, serial)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(ref) != "" {
+		if _, err := m.TapRef(ctx, dev.Serial, ref, expectedSnapshotID); err != nil {
+			return err
+		}
+	} else if expected := strings.TrimSpace(expectedSnapshotID); expected != "" {
+		fresh, dumpErr := m.DumpUI(ctx, dev.Serial)
+		if dumpErr != nil {
+			return dumpErr
+		}
+		if fresh.SnapshotID != expected {
+			return fmt.Errorf("%w: expected %s, current is %s", ErrStaleSnapshot, expected, fresh.SnapshotID)
+		}
+	}
+	_, err = m.ctrl.ExecuteAction(ctx, dev, protocol.AutomationActionPayload{
+		Serial: dev.Serial,
+		Action: protocol.AutomationActionInputText,
+		Text:   text,
+	})
+	return err
+}
+
 // ListApps returns installed apps on a physical device or booted simulator.
 func (m *Manager) ListApps(ctx context.Context, serial string, includeSystem bool) ([]protocol.AppPackageInfo, error) {
 	dev, err := m.ResolveDevice(ctx, serial)
@@ -445,6 +477,24 @@ func (m *Manager) EvalWebViewJS(ctx context.Context, serial, proxyURL, targetID,
 		return protocol.WebViewEvalResult{}, err
 	}
 	return EvalWebViewJS(ctx, dev.Serial, proxyURL, targetID, expression)
+}
+
+// ExecuteWebViewCDPCommand executes a structured CDP / WebKit Inspector JSON-RPC command
+// against an inspectable iOS WKWebView / Safari target.
+func (m *Manager) ExecuteWebViewCDPCommand(
+	ctx context.Context,
+	serial string,
+	proxyURL string,
+	targetID string,
+	method string,
+	params json.RawMessage,
+	preEnableDomains []string,
+) (protocol.WebViewCDPCommandResult, error) {
+	dev, err := m.ResolveDevice(ctx, serial)
+	if err != nil {
+		return protocol.WebViewCDPCommandResult{}, err
+	}
+	return ExecuteWebViewCDPCommand(ctx, dev.Serial, proxyURL, targetID, method, params, preEnableDomains)
 }
 
 // WDAStatus returns WebDriverAgent & control engine status for `serial`.

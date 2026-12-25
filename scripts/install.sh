@@ -4,14 +4,14 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/yingshuaichen/aero-ios/main/scripts/install.sh | sh
-#   AERO_IOS_VERSION=v0.3.2 sh install.sh
+#   AERO_IOS_VERSION=v0.3.3 sh install.sh
 #   AERO_IOS_MIRROR=https://gh-proxy.com/https://github.com sh install.sh
 
 set -eu
 
 REPO="${AERO_IOS_REPO:-yingshuaichen/aero-ios}"
 INSTALL_DIR="${AERO_IOS_INSTALL_DIR:-$HOME/.local/bin}"
-FALLBACK_VERSION="v0.3.2"
+FALLBACK_VERSION="v0.3.3"
 CN_MIRROR_HOST="${AERO_IOS_MIRROR:-https://gh-proxy.com/https://github.com}"
 CN_MIRROR_HOST="${CN_MIRROR_HOST%/}"
 

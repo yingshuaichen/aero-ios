@@ -65,7 +65,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	ver := strings.TrimSpace(cfg.Version)
 	if ver == "" {
-		ver = "0.3.1"
+		ver = "0.3.3"
 	}
 	mcpSrv := cfg.MCPServer
 	if mcpSrv == nil {

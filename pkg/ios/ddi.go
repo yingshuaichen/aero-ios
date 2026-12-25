@@ -266,7 +266,7 @@ func (m *DDIManager) EnsureDDI(ctx context.Context, version string, downloadURL 
 // Search order:
 //  1. Local cache (~/.aerotest/ddi/<ver> or <major.minor>)
 //  2. Local Xcode DeviceSupport (if Xcode happens to be installed)
-//  3. Automatic download from AEROTEST_DDI_MIRROR_BASE (default: doronz88/DeveloperDiskImage) into ~/.aerotest/ddi/<major.minor>/
+//  3. Automatic download from AERO_IOS_DDI_MIRROR_BASE / AEROTEST_DDI_MIRROR_BASE (default: doronz88/DeveloperDiskImage) into ~/.aerotest/ddi/<major.minor>/
 func (m *DDIManager) EnsureCompatibleDDI(ctx context.Context, productVersion string, logf func(string, ...any)) (dmgPath string, sigPath string, err error) {
 	ver := strings.TrimSpace(productVersion)
 	majMin := majorMinorVersion(ver)
@@ -295,7 +295,13 @@ func (m *DDIManager) EnsureCompatibleDDI(ctx context.Context, productVersion str
 	if majMin == "" || !safeDDIVersionPattern.MatchString(majMin) {
 		return "", "", fmt.Errorf("ddi: cannot determine iOS major.minor version from %q", productVersion)
 	}
-	mirrorBase := strings.TrimRight(strings.TrimSpace(os.Getenv("AEROTEST_DDI_MIRROR_BASE")), "/")
+	var mirrorBase string
+	for _, envKey := range []string{"AERO_IOS_DDI_MIRROR_BASE", "AEROTEST_DDI_MIRROR_BASE"} {
+		if v := strings.TrimRight(strings.TrimSpace(os.Getenv(envKey)), "/"); v != "" {
+			mirrorBase = v
+			break
+		}
+	}
 	if mirrorBase == "" {
 		mirrorBase = defaultDDIMirrorBase
 	}

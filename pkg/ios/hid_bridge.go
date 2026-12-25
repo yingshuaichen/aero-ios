@@ -102,7 +102,8 @@ func (r *HIDBridgeRegistry) Delete(udid string) {
 }
 
 // Get resolves the HID bridge endpoint for `udid`, checking explicit registry entries first,
-// then AEROTEST_IOS_HID_MAP (`udid1=ep1,udid2=ep2`), and finally AEROTEST_IOS_HID_ENDPOINT.
+// then AERO_IOS_HID_MAP / AEROTEST_IOS_HID_MAP (`udid1=ep1,udid2=ep2`), and finally
+// AERO_IOS_HID_ENDPOINT / AEROTEST_IOS_HID_ENDPOINT.
 func (r *HIDBridgeRegistry) Get(udid string) (string, bool) {
 	key := strings.ToLower(strings.TrimSpace(udid))
 	if r != nil {
@@ -119,29 +120,37 @@ func (r *HIDBridgeRegistry) Get(udid string) (string, bool) {
 		getenv = r.getenv
 	}
 
-	if rawMap := strings.TrimSpace(getenv("AEROTEST_IOS_HID_MAP")); rawMap != "" && key != "" {
-		for _, pair := range strings.Split(rawMap, ",") {
-			pair = strings.TrimSpace(pair)
-			if pair == "" {
+	if key != "" {
+		for _, mapKey := range []string{"AERO_IOS_HID_MAP", "AEROTEST_IOS_HID_MAP"} {
+			rawMap := strings.TrimSpace(getenv(mapKey))
+			if rawMap == "" {
 				continue
 			}
-			eq := strings.IndexByte(pair, '=')
-			if eq <= 0 {
-				continue
-			}
-			k := strings.ToLower(strings.TrimSpace(pair[:eq]))
-			v := strings.TrimSpace(pair[eq+1:])
-			if k == key {
-				if valid, err := protocol.ValidateIOSHIDEndpoint(v); err == nil && valid != "" {
-					return valid, true
+			for _, pair := range strings.Split(rawMap, ",") {
+				pair = strings.TrimSpace(pair)
+				if pair == "" {
+					continue
+				}
+				eq := strings.IndexByte(pair, '=')
+				if eq <= 0 {
+					continue
+				}
+				k := strings.ToLower(strings.TrimSpace(pair[:eq]))
+				v := strings.TrimSpace(pair[eq+1:])
+				if k == key {
+					if valid, err := protocol.ValidateIOSHIDEndpoint(v); err == nil && valid != "" {
+						return valid, true
+					}
 				}
 			}
 		}
 	}
 
-	if fallback := strings.TrimSpace(getenv("AEROTEST_IOS_HID_ENDPOINT")); fallback != "" {
-		if valid, err := protocol.ValidateIOSHIDEndpoint(fallback); err == nil && valid != "" {
-			return valid, true
+	for _, epKey := range []string{"AERO_IOS_HID_ENDPOINT", "AEROTEST_IOS_HID_ENDPOINT"} {
+		if fallback := strings.TrimSpace(getenv(epKey)); fallback != "" {
+			if valid, err := protocol.ValidateIOSHIDEndpoint(fallback); err == nil && valid != "" {
+				return valid, true
+			}
 		}
 	}
 	return "", false

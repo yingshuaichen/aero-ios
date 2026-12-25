@@ -22,8 +22,8 @@ import (
 	"github.com/yingshuaichen/aero-ios/pkg/server"
 )
 
-// version can be overridden at build time via -ldflags "-X main.version=0.3.1".
-var version = "0.3.2"
+// version can be overridden at build time via -ldflags "-X main.version=0.3.3".
+var version = "0.3.3"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -411,27 +411,35 @@ func runSwipe(ctx context.Context, args []string) int {
 }
 
 func runInput(ctx context.Context, args []string) int {
+	mgr := ios.NewManager(ios.ManagerConfig{EnableCMIO: runtime.GOOS == "darwin"})
+	return runInputWith(ctx, args, mgr.InputRef)
+}
+
+func runInputWith(
+	ctx context.Context,
+	args []string,
+	inputFn func(ctx context.Context, serial, ref, expectedSnapshotID, text string) error,
+) int {
 	fs := flag.NewFlagSet("aero-ios input", flag.ContinueOnError)
 	serial := fs.String("serial", "", "Device UDID")
+	ref := fs.String("ref", "", "Optional compact element ref (#E1) to tap and focus before typing")
+	snap := fs.String("snapshot", "", "Optional expected snapshotId anti-popup guard")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	text := strings.Join(fs.Args(), " ")
-	if text == "" {
-		fmt.Fprintln(os.Stderr, "usage: aero-ios input [--serial UDID] <text>")
+	if strings.TrimSpace(text) == "" {
+		fmt.Fprintln(os.Stderr, "usage: aero-ios input [--serial UDID] [--ref #E1] [--snapshot snap_xxx] <text>")
 		return 2
 	}
-	mgr := ios.NewManager(ios.ManagerConfig{EnableCMIO: runtime.GOOS == "darwin"})
-	res, err := mgr.ExecuteAction(ctx, protocol.AutomationActionPayload{
-		Serial: *serial,
-		Action: protocol.AutomationActionInputText,
-		Text:   text,
-	})
-	if err != nil {
+	if err := inputFn(ctx, *serial, *ref, *snap, text); err != nil {
 		fmt.Fprintf(os.Stderr, "aero-ios input: %v\n", err)
 		return 1
 	}
-	return printJSON(map[string]any{"ok": true, "message": res.Message})
+	return printJSON(map[string]any{"ok": true})
 }
 
 func runKey(ctx context.Context, args []string) int {
@@ -781,7 +789,7 @@ Usage:
   aero-ios ui-tree [--serial UDID] [--json]           Dump compact #E1..#En UI tree + snapshotId (SpringBoard OOM safe)
   aero-ios tap [--serial UDID] [--snapshot ID] <#E1 | x y>
   aero-ios swipe [--serial UDID] <x1> <y1> <x2> <y2>
-  aero-ios input [--serial UDID] <text>
+  aero-ios input [--serial UDID] [--ref #E1] [--snapshot ID] <text>
   aero-ios key [--serial UDID] <home|volume_up|volume_down|lock>
   aero-ios app <list|install|launch|stop|uninstall>
   aero-ios logs [--serial UDID] [--lines 100]

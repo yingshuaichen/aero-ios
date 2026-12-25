@@ -80,9 +80,13 @@ func NewDiscoverer(cfg DiscoverConfig) *Discoverer {
 	}
 	includeXctraceOnly := cfg.IncludeXctraceOnly
 	if !includeXctraceOnly {
-		envVal := strings.TrimSpace(strings.ToLower(os.Getenv("AEROTEST_IOS_INCLUDE_WIFI_PAIRED")))
-		if envVal == "1" || envVal == "true" || envVal == "yes" {
-			includeXctraceOnly = true
+		for _, envKey := range []string{"AERO_IOS_INCLUDE_WIFI_PAIRED", "AEROTEST_IOS_INCLUDE_WIFI_PAIRED"} {
+			if envVal := strings.TrimSpace(strings.ToLower(os.Getenv(envKey))); envVal != "" {
+				if envVal == "1" || envVal == "true" || envVal == "yes" {
+					includeXctraceOnly = true
+				}
+				break
+			}
 		}
 	}
 	simRunner := cfg.SimulatorRunner

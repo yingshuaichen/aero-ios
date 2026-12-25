@@ -20,7 +20,7 @@ import (
 	"github.com/yingshuaichen/aero-ios/pkg/protocol"
 )
 
-// IOSControlPreferenceStore holds per-UDID engine preferences with AEROTEST_IOS_ENGINE env fallback.
+// IOSControlPreferenceStore holds per-UDID engine preferences with AERO_IOS_ENGINE / AEROTEST_IOS_ENGINE env fallback.
 type IOSControlPreferenceStore struct {
 	mu     sync.RWMutex
 	prefs  map[string]string
@@ -65,7 +65,7 @@ func (s *IOSControlPreferenceStore) Delete(udid string) {
 	s.mu.Unlock()
 }
 
-// Get resolves the preferred engine for `udid`, falling back to AEROTEST_IOS_ENGINE or "auto".
+// Get resolves the preferred engine for `udid`, falling back to AERO_IOS_ENGINE / AEROTEST_IOS_ENGINE or "auto".
 func (s *IOSControlPreferenceStore) Get(udid string) string {
 	key := strings.ToLower(strings.TrimSpace(udid))
 	if s != nil {
@@ -80,9 +80,11 @@ func (s *IOSControlPreferenceStore) Get(udid string) string {
 	if s != nil && s.getenv != nil {
 		getenv = s.getenv
 	}
-	if envVal := strings.TrimSpace(getenv("AEROTEST_IOS_ENGINE")); envVal != "" {
-		if valid, err := protocol.ValidateIOSControlEngine(envVal); err == nil {
-			return valid
+	for _, envKey := range []string{"AERO_IOS_ENGINE", "AEROTEST_IOS_ENGINE"} {
+		if envVal := strings.TrimSpace(getenv(envKey)); envVal != "" {
+			if valid, err := protocol.ValidateIOSControlEngine(envVal); err == nil {
+				return valid
+			}
 		}
 	}
 	return protocol.IOSControlEngineAuto

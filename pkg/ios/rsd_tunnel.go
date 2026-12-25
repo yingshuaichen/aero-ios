@@ -120,7 +120,7 @@ func (r *RSDTunnelRegistry) Set(udid string, ep RSDTunnelEndpoint) {
 }
 
 // Get retrieves the registered CoreDevice tunnel endpoint for udid, falling back to
-// AEROTEST_IOS_RSD_ADDR (format: "host:port" or "[ipv6]:port") if configured.
+// AERO_IOS_RSD_ADDR / AEROTEST_IOS_RSD_ADDR (format: "host:port" or "[ipv6]:port") if configured.
 func (r *RSDTunnelRegistry) Get(udid string) (RSDTunnelEndpoint, bool) {
 	if r != nil {
 		r.mu.RLock()
@@ -133,16 +133,18 @@ func (r *RSDTunnelRegistry) Get(udid string) (RSDTunnelEndpoint, bool) {
 			return ep, true
 		}
 	}
-	if envAddr := strings.TrimSpace(os.Getenv("AEROTEST_IOS_RSD_ADDR")); envAddr != "" {
-		host, portStr, err := net.SplitHostPort(envAddr)
-		if err == nil && host != "" {
-			p, _ := strconv.Atoi(portStr)
-			if p <= 0 || p > 65535 {
-				p = DefaultRSDPort
+	for _, envKey := range []string{"AERO_IOS_RSD_ADDR", "AEROTEST_IOS_RSD_ADDR"} {
+		if envAddr := strings.TrimSpace(os.Getenv(envKey)); envAddr != "" {
+			host, portStr, err := net.SplitHostPort(envAddr)
+			if err == nil && host != "" {
+				p, _ := strconv.Atoi(portStr)
+				if p <= 0 || p > 65535 {
+					p = DefaultRSDPort
+				}
+				return RSDTunnelEndpoint{Address: host, RSDPort: uint16(p)}, true
 			}
-			return RSDTunnelEndpoint{Address: host, RSDPort: uint16(p)}, true
+			return RSDTunnelEndpoint{Address: envAddr, RSDPort: DefaultRSDPort}, true
 		}
-		return RSDTunnelEndpoint{Address: envAddr, RSDPort: DefaultRSDPort}, true
 	}
 	return RSDTunnelEndpoint{}, false
 }

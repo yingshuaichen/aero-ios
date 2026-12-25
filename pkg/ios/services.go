@@ -406,9 +406,12 @@ func (c *USBMuxClient) UninstallApp(ctx context.Context, serial, bundleID string
 
 // PushFile uploads a local file into the device's AFC Media `/Downloads` directory.
 func (c *USBMuxClient) PushFile(ctx context.Context, serial, localPath, targetDir, fileName string) (protocol.FilePushResult, error) {
-	info, err := os.Stat(localPath)
+	info, err := os.Lstat(localPath)
 	if err != nil {
 		return protocol.FilePushResult{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return protocol.FilePushResult{}, fmt.Errorf("ios push file: localPath %q must be a regular non-symlink file", localPath)
 	}
 	f, err := os.Open(localPath)
 	if err != nil {

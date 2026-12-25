@@ -102,3 +102,24 @@ func TestIOSControlStatusJSONRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip mismatch:\ngot  %+v\nwant %+v", decoded, st)
 	}
 }
+
+func TestValidateCDPMethodAndDomain(t *testing.T) {
+	validMethods := []string{"DOM.getDocument", "CSS.getComputedStyleForNode", "Page.captureScreenshot", "Runtime.evaluate"}
+	for _, m := range validMethods {
+		if err := ValidateCDPMethod(m); err != nil {
+			t.Fatalf("expected valid CDP method %q, got err: %v", m, err)
+		}
+	}
+	invalidMethods := []string{"", "DOM", "DOM.", ".getDocument", "DOM.get Document", "DOM.get;evil", "123.abc"}
+	for _, m := range invalidMethods {
+		if err := ValidateCDPMethod(m); err == nil {
+			t.Fatalf("expected invalid CDP method %q to fail", m)
+		}
+	}
+	if err := ValidateCDPDomain("Network"); err != nil {
+		t.Fatalf("expected valid CDP domain Network, got %v", err)
+	}
+	if err := ValidateCDPDomain("Network.enable"); err == nil {
+		t.Fatal("expected dotted string to fail ValidateCDPDomain")
+	}
+}

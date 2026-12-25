@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -248,6 +249,41 @@ type WebViewEvalResult struct {
 	Result  string `json:"result"`
 	Type    string `json:"type,omitempty"`
 	IsError bool   `json:"isError"`
+}
+
+// MaxCDPPreEnableDomains bounds how many CDP domains can be pre-enabled before a single command.
+const MaxCDPPreEnableDomains = 6
+
+var (
+	cdpMethodPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$`)
+	cdpDomainPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+)
+
+// ValidateCDPMethod validates that method has canonical "<Domain>.<Command>" syntax with no control chars.
+func ValidateCDPMethod(method string) error {
+	m := strings.TrimSpace(method)
+	if !cdpMethodPattern.MatchString(m) {
+		return fmt.Errorf("invalid CDP method %q (expected Domain.command format)", method)
+	}
+	return nil
+}
+
+// ValidateCDPDomain validates a single CDP domain name (e.g. "DOM", "CSS", "Page", "Runtime").
+func ValidateCDPDomain(domain string) error {
+	d := strings.TrimSpace(domain)
+	if !cdpDomainPattern.MatchString(d) {
+		return fmt.Errorf("invalid CDP domain %q", domain)
+	}
+	return nil
+}
+
+// WebViewCDPCommandResult returns the raw JSON-RPC result or error from a WebView CDP command.
+type WebViewCDPCommandResult struct {
+	Method       string          `json:"method"`
+	Result       json.RawMessage `json:"result,omitempty"`
+	IsError      bool            `json:"isError"`
+	ErrorCode    int             `json:"errorCode,omitempty"`
+	ErrorMessage string          `json:"errorMessage,omitempty"`
 }
 
 type AutomationActionPayload struct {

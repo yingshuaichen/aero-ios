@@ -59,7 +59,7 @@ type USBMuxClient struct {
 	nextTag        atomic.Uint32
 }
 
-// NewUSBMuxClient constructs a pure-Go usbmuxd client. If addr is empty, AEROTEST_USBMUXD_ADDR
+// NewUSBMuxClient constructs a pure-Go usbmuxd client. If addr is empty, AERO_IOS_USBMUXD_ADDR / AEROTEST_USBMUXD_ADDR
 // or the OS default (/var/run/usbmuxd on macOS/Linux, 127.0.0.1:27015 on Windows) is used.
 func NewUSBMuxClient(addr string) *USBMuxClient {
 	return &USBMuxClient{
@@ -72,7 +72,12 @@ func NewUSBMuxClient(addr string) *USBMuxClient {
 func (c *USBMuxClient) Endpoint() (string, string) {
 	raw := c.addr
 	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("AEROTEST_USBMUXD_ADDR"))
+		for _, envKey := range []string{"AERO_IOS_USBMUXD_ADDR", "AEROTEST_USBMUXD_ADDR"} {
+			if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
+				raw = v
+				break
+			}
+		}
 	}
 	if raw == "" {
 		if runtime.GOOS == "windows" {

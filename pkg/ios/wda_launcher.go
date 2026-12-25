@@ -204,9 +204,13 @@ func NewWDALauncher(cfg WDALauncherConfig) *WDALauncher {
 
 	homeDir := strings.TrimSpace(cfg.HomeDir)
 	if homeDir == "" {
-		if envHome := strings.TrimSpace(os.Getenv("AEROTEST_HOME")); envHome != "" {
-			homeDir = envHome
-		} else if userHome != "" {
+		for _, envKey := range []string{"AERO_IOS_HOME", "AEROTEST_HOME"} {
+			if envHome := strings.TrimSpace(os.Getenv(envKey)); envHome != "" {
+				homeDir = envHome
+				break
+			}
+		}
+		if homeDir == "" && userHome != "" {
 			homeDir = filepath.Join(userHome, ".aerotest")
 		}
 	}
@@ -384,11 +388,10 @@ func validateXcodeprojBundle(cleanedPath string) error {
 
 func (l *WDALauncher) discoverProjectPath() string {
 	var rawCandidates []string
-	if envNative := strings.TrimSpace(os.Getenv("AEROTEST_IOS_AGENT_PROJECT_PATH")); envNative != "" {
-		rawCandidates = append(rawCandidates, envNative)
-	}
-	if envProj := strings.TrimSpace(os.Getenv("AEROTEST_WDA_PROJECT_PATH")); envProj != "" {
-		rawCandidates = append(rawCandidates, envProj)
+	for _, envKey := range []string{"AERO_IOS_AGENT_PROJECT_PATH", "AEROTEST_IOS_AGENT_PROJECT_PATH", "AERO_IOS_WDA_PROJECT_PATH", "AEROTEST_WDA_PROJECT_PATH"} {
+		if envPath := strings.TrimSpace(os.Getenv(envKey)); envPath != "" {
+			rawCandidates = append(rawCandidates, envPath)
+		}
 	}
 	if l.homeDir != "" {
 		rawCandidates = append(rawCandidates,

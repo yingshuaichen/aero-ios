@@ -1,6 +1,7 @@
 package ios
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,13 +19,22 @@ import (
 )
 
 const (
-	DefaultWebKitProxyURL = "http://127.0.0.1:9222"
-	webKitSocketName      = "ios_webkit_proxy"
-	defaultWebKitEvalTTL  = 10 * time.Second
-	maxWebKitCDPFrameSize = 16 << 20
+	DefaultWebKitProxyURL            = "http://127.0.0.1:9222"
+	webKitSocketName                 = "ios_webkit_proxy"
+	defaultWebKitEvalTTL             = 10 * time.Second
+	maxWebKitCDPFrameSize            = 16 << 20 // 16 MiB
+	maxWebKitCDPCommandResultBytes   = 2 << 20  // 2 MiB bounded CDP response payload
 )
 
 var safeWebKitTargetIDRe = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
+
+func validateWebKitTargetID(targetID string) (string, error) {
+	tid := strings.TrimSpace(targetID)
+	if tid == "" || tid == "." || tid == ".." || strings.Contains(tid, "..") || !safeWebKitTargetIDRe.MatchString(tid) {
+		return "", fmt.Errorf("webkit: invalid targetId %q", targetID)
+	}
+	return tid, nil
+}
 
 func resolveWebKitProxyURL(explicit string) string {
 	if s := strings.TrimRight(strings.TrimSpace(explicit), "/"); s != "" {
@@ -129,24 +139,20 @@ func ListWebViews(ctx context.Context, serial, proxyBaseURL string) ([]protocol.
 	return out, nil
 }
 
-// EvalWebViewJS evaluates JavaScript inside an inspectable iOS WKWebView / Safari page target.
-func EvalWebViewJS(ctx context.Context, serial, proxyBaseURL, targetID, expression string) (protocol.WebViewEvalResult, error) {
-	tid := strings.TrimSpace(targetID)
-	if tid == "" || tid == "." || tid == ".." || strings.Contains(tid, "..") || !safeWebKitTargetIDRe.MatchString(tid) {
-		return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: invalid targetId %q", targetID)
+// DialWebViewCDPTarget dials an iOS WebKit Debug Proxy WebSocket endpoint (`ws://<proxyHost>/devtools/page/<targetID>`),
+// enforcing SSRF validation and verifying that targetID belongs to serial when deviceId metadata is exposed.
+func DialWebViewCDPTarget(ctx context.Context, serial, proxyBaseURL, targetID string) (*websocket.Conn, error) {
+	tid, err := validateWebKitTargetID(targetID)
+	if err != nil {
+		return nil, err
 	}
-	expr := strings.TrimSpace(expression)
-	if expr == "" {
-		return protocol.WebViewEvalResult{}, errors.New("webkit: expression must not be empty")
-	}
-
 	base := resolveWebKitProxyURL(proxyBaseURL)
 	if _, err := protocol.ValidateCustomEndpointURL(base); err != nil {
-		return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: blocked proxy URL: %w", err)
+		return nil, fmt.Errorf("webkit: blocked proxy URL: %w", err)
 	}
 	parsed, err := url.Parse(base)
 	if err != nil || parsed.Host == "" {
-		return protocol.WebViewEvalResult{}, errors.New("webkit: invalid proxy URL")
+		return nil, errors.New("webkit: invalid proxy URL")
 	}
 
 	// Verify target ownership if deviceId metadata is exposed by the proxy, and prefer its exact ws URL if safe.
@@ -159,7 +165,7 @@ func EvalWebViewJS(ctx context.Context, serial, proxyBaseURL, targetID, expressi
 			}
 			found = true
 			if devID := strings.TrimSpace(rt.DeviceID); devID != "" && strings.TrimSpace(serial) != "" && !strings.EqualFold(devID, strings.TrimSpace(serial)) {
-				return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: target %q belongs to device %q, not %q", tid, devID, serial)
+				return nil, fmt.Errorf("webkit: target %q belongs to device %q, not %q", tid, devID, serial)
 			}
 			if cand := strings.TrimSpace(rt.WebSocketDebuggerURL); cand != "" {
 				if cu, uErr := url.Parse(cand); uErr == nil && (cu.Scheme == "ws" || cu.Scheme == "wss") && strings.EqualFold(cu.Hostname(), parsed.Hostname()) {
@@ -168,12 +174,9 @@ func EvalWebViewJS(ctx context.Context, serial, proxyBaseURL, targetID, expressi
 			}
 		}
 		if !found {
-			return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: target %q not found on proxy %s", tid, base)
+			return nil, fmt.Errorf("webkit: target %q not found on proxy %s", tid, base)
 		}
 	}
-
-	eCtx, cancel := context.WithTimeout(ctx, defaultWebKitEvalTTL)
-	defer cancel()
 
 	wsScheme := "ws"
 	if parsed.Scheme == "https" || parsed.Scheme == "wss" {
@@ -185,75 +188,306 @@ func EvalWebViewJS(ctx context.Context, serial, proxyBaseURL, targetID, expressi
 	}
 	tr := newSSRFSafeTransport()
 	defer tr.CloseIdleConnections()
-	conn, _, err := websocket.Dial(eCtx, wsURL, &websocket.DialOptions{
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 		HTTPClient: &http.Client{Transport: tr},
 	})
 	if err != nil {
-		return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: dial %s: %w", wsURL, err)
+		return nil, fmt.Errorf("webkit: dial %s: %w", wsURL, err)
+	}
+	conn.SetReadLimit(maxWebKitCDPFrameSize)
+	return conn, nil
+}
+
+// EvalWebViewJS evaluates JavaScript inside an inspectable iOS WKWebView / Safari page target.
+// Also supports `__cdp__:Page.reload` / `Page.reload` and `__cdp__:Page.navigate:<url>` shortcuts.
+func EvalWebViewJS(ctx context.Context, serial, proxyBaseURL, targetID, expression string) (protocol.WebViewEvalResult, error) {
+	expr := strings.TrimSpace(expression)
+	if expr == "" {
+		return protocol.WebViewEvalResult{}, errors.New("webkit: expression must not be empty")
+	}
+
+	eCtx, cancel := context.WithTimeout(ctx, defaultWebKitEvalTTL)
+	defer cancel()
+
+	conn, err := DialWebViewCDPTarget(eCtx, serial, proxyBaseURL, targetID)
+	if err != nil {
+		return protocol.WebViewEvalResult{}, err
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(maxWebKitCDPFrameSize)
 
-	reqBytes, _ := json.Marshal(map[string]any{
-		"id":     1,
-		"method": "Runtime.evaluate",
-		"params": map[string]any{
-			"expression":    expr,
-			"returnByValue": true,
-			"awaitPromise":  true,
-		},
-	})
-	if err := conn.Write(eCtx, websocket.MessageText, reqBytes); err != nil {
-		return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: send Runtime.evaluate: %w", err)
+	return evalOverWebKitCDPConn(eCtx, conn, expression)
+}
+
+// ExecuteWebViewCDPCommand dials an iOS WebKit Debug Proxy WebSocket target and executes a single structured
+// CDP / WebKit Inspector JSON-RPC command (with optional pre-enabled domains).
+func ExecuteWebViewCDPCommand(
+	ctx context.Context,
+	serial string,
+	proxyBaseURL string,
+	targetID string,
+	method string,
+	params json.RawMessage,
+	preEnableDomains []string,
+) (protocol.WebViewCDPCommandResult, error) {
+	if err := validateWebKitCDPCommandArgs(method, params, preEnableDomains); err != nil {
+		return protocol.WebViewCDPCommandResult{}, err
+	}
+	cCtx, cancel := context.WithTimeout(ctx, defaultWebKitEvalTTL)
+	defer cancel()
+
+	conn, err := DialWebViewCDPTarget(cCtx, serial, proxyBaseURL, targetID)
+	if err != nil {
+		return protocol.WebViewCDPCommandResult{}, err
+	}
+	defer conn.CloseNow()
+
+	return executeWebKitCDPCommandOverConn(cCtx, conn, strings.TrimSpace(method), params, preEnableDomains)
+}
+
+type webKitEvalRPCResponse struct {
+	ID    int `json:"id"`
+	Error *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+	Result struct {
+		FrameID string `json:"frameId,omitempty"`
+		Result  struct {
+			Type        string          `json:"type"`
+			Subtype     string          `json:"subtype,omitempty"`
+			ClassName   string          `json:"className,omitempty"`
+			Description string          `json:"description,omitempty"`
+			Value       json.RawMessage `json:"value,omitempty"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text      string `json:"text"`
+			Exception *struct {
+				Description string `json:"description"`
+				Value       any    `json:"value"`
+			} `json:"exception,omitempty"`
+		} `json:"exceptionDetails,omitempty"`
+	} `json:"result"`
+}
+
+func evalOverWebKitCDPConn(ctx context.Context, conn *websocket.Conn, expression string) (protocol.WebViewEvalResult, error) {
+	trimmed := strings.TrimSpace(expression)
+	if trimmed == "" {
+		return protocol.WebViewEvalResult{}, errors.New("webkit: expression must not be empty")
+	}
+
+	const reqID = 1
+	var rpcReq map[string]any
+	switch {
+	case trimmed == "__cdp__:Page.reload" || trimmed == "Page.reload":
+		rpcReq = map[string]any{"id": reqID, "method": "Page.reload", "params": map[string]any{}}
+	case strings.HasPrefix(trimmed, "__cdp__:Page.navigate:"):
+		navURL := strings.TrimSpace(strings.TrimPrefix(trimmed, "__cdp__:Page.navigate:"))
+		rpcReq = map[string]any{"id": reqID, "method": "Page.navigate", "params": map[string]any{"url": navURL}}
+	default:
+		rpcReq = map[string]any{
+			"id":     reqID,
+			"method": "Runtime.evaluate",
+			"params": map[string]any{
+				"expression":    expression,
+				"returnByValue": true,
+				"awaitPromise":  true,
+				"userGesture":   true,
+			},
+		}
+	}
+
+	reqBytes, err := json.Marshal(rpcReq)
+	if err != nil {
+		return protocol.WebViewEvalResult{}, err
+	}
+	if err := conn.Write(ctx, websocket.MessageText, reqBytes); err != nil {
+		return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: write CDP request: %w", err)
 	}
 
 	for {
-		_, data, err := conn.Read(eCtx)
+		_, data, err := conn.Read(ctx)
 		if err != nil {
 			return protocol.WebViewEvalResult{}, fmt.Errorf("webkit: read CDP response: %w", err)
 		}
-		var env struct {
-			ID     int `json:"id"`
-			Result struct {
-				Result struct {
-					Type        string          `json:"type"`
-					Value       json.RawMessage `json:"value"`
-					Description string          `json:"description"`
-				} `json:"result"`
-				ExceptionDetails *struct {
-					Text      string `json:"text"`
-					Exception *struct {
-						Description string `json:"description"`
-					} `json:"exception"`
-				} `json:"exceptionDetails"`
-			} `json:"result"`
-			Error *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if err := json.Unmarshal(data, &env); err != nil || env.ID != 1 {
+		var env webKitEvalRPCResponse
+		if err := json.Unmarshal(data, &env); err != nil || env.ID != reqID {
 			continue
 		}
 		if env.Error != nil {
-			return protocol.WebViewEvalResult{Result: env.Error.Message, IsError: true}, nil
+			return protocol.WebViewEvalResult{Result: env.Error.Message, Type: "error", IsError: true}, nil
 		}
-		if env.Result.ExceptionDetails != nil {
-			msg := env.Result.ExceptionDetails.Text
-			if env.Result.ExceptionDetails.Exception != nil && env.Result.ExceptionDetails.Exception.Description != "" {
-				msg = env.Result.ExceptionDetails.Exception.Description
+		if ex := env.Result.ExceptionDetails; ex != nil {
+			detail := strings.TrimSpace(ex.Text)
+			if ex.Exception != nil && strings.TrimSpace(ex.Exception.Description) != "" {
+				if detail != "" && !strings.Contains(ex.Exception.Description, detail) {
+					detail = detail + ": " + strings.TrimSpace(ex.Exception.Description)
+				} else {
+					detail = strings.TrimSpace(ex.Exception.Description)
+				}
 			}
-			return protocol.WebViewEvalResult{Result: msg, Type: "exception", IsError: true}, nil
+			if detail == "" {
+				detail = "Uncaught JavaScript exception"
+			}
+			return protocol.WebViewEvalResult{Result: detail, Type: "exception", IsError: true}, nil
+		}
+		if rpcReq["method"] != "Runtime.evaluate" {
+			if env.Result.FrameID != "" {
+				return protocol.WebViewEvalResult{Result: env.Result.FrameID, Type: "navigation", IsError: false}, nil
+			}
+			return protocol.WebViewEvalResult{Result: "ok", Type: "command", IsError: false}, nil
 		}
 		r := env.Result.Result
-		valStr := r.Description
-		if len(r.Value) > 0 && string(r.Value) != "null" {
+		return formatWebKitCDPRemoteObject(r.Type, r.Subtype, r.Description, r.Value), nil
+	}
+}
+
+func formatWebKitCDPRemoteObject(typ, subtype, desc string, rawVal json.RawMessage) protocol.WebViewEvalResult {
+	if typ == "undefined" {
+		return protocol.WebViewEvalResult{Result: "undefined", Type: "undefined"}
+	}
+	if subtype == "null" {
+		return protocol.WebViewEvalResult{Result: "null", Type: "null"}
+	}
+	trimmed := bytes.TrimSpace(rawVal)
+	if len(trimmed) > 0 {
+		if typ == "string" && trimmed[0] == '"' {
 			var s string
-			if json.Unmarshal(r.Value, &s) == nil {
-				valStr = s
-			} else {
-				valStr = string(r.Value)
+			if err := json.Unmarshal(trimmed, &s); err == nil {
+				return protocol.WebViewEvalResult{Result: s, Type: typ}
 			}
 		}
-		return protocol.WebViewEvalResult{Result: valStr, Type: r.Type}, nil
+		var pretty bytes.Buffer
+		if (trimmed[0] == '{' || trimmed[0] == '[') && json.Indent(&pretty, trimmed, "", "  ") == nil {
+			return protocol.WebViewEvalResult{Result: pretty.String(), Type: typ}
+		}
+		return protocol.WebViewEvalResult{Result: string(trimmed), Type: typ}
 	}
+	if desc != "" {
+		return protocol.WebViewEvalResult{Result: desc, Type: typ}
+	}
+	return protocol.WebViewEvalResult{Result: "", Type: typ}
+}
+
+func validateWebKitCDPCommandArgs(method string, params json.RawMessage, preEnableDomains []string) error {
+	if err := protocol.ValidateCDPMethod(method); err != nil {
+		return fmt.Errorf("webkit: %w", err)
+	}
+	if len(preEnableDomains) > protocol.MaxCDPPreEnableDomains {
+		return fmt.Errorf("webkit: too many preEnableDomains (%d > %d)", len(preEnableDomains), protocol.MaxCDPPreEnableDomains)
+	}
+	for _, d := range preEnableDomains {
+		if err := protocol.ValidateCDPDomain(d); err != nil {
+			return fmt.Errorf("webkit: %w", err)
+		}
+	}
+	trimmed := bytes.TrimSpace(params)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if !json.Valid(trimmed) || trimmed[0] != '{' {
+			return errors.New("webkit: CDP params must be a valid JSON object")
+		}
+	}
+	return nil
+}
+
+type rawWebKitCDPCommandRPCResponse struct {
+	ID    int `json:"id"`
+	Error *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+func sendSingleWebKitCDPJSONRPC(
+	ctx context.Context,
+	conn *websocket.Conn,
+	reqID int,
+	method string,
+	params json.RawMessage,
+) (rawWebKitCDPCommandRPCResponse, error) {
+	p := bytes.TrimSpace(params)
+	if len(p) == 0 || bytes.Equal(p, []byte("null")) {
+		p = json.RawMessage("{}")
+	}
+	rawReq, err := json.Marshal(struct {
+		ID     int             `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}{
+		ID:     reqID,
+		Method: method,
+		Params: p,
+	})
+	if err != nil {
+		return rawWebKitCDPCommandRPCResponse{}, err
+	}
+	if err := conn.Write(ctx, websocket.MessageText, rawReq); err != nil {
+		return rawWebKitCDPCommandRPCResponse{}, fmt.Errorf("webkit: write CDP command %s: %w", method, err)
+	}
+	for {
+		_, msgBytes, err := conn.Read(ctx)
+		if err != nil {
+			return rawWebKitCDPCommandRPCResponse{}, fmt.Errorf("webkit: read CDP response for %s: %w", method, err)
+		}
+		var resp rawWebKitCDPCommandRPCResponse
+		if err := json.Unmarshal(msgBytes, &resp); err != nil {
+			continue
+		}
+		if resp.ID != reqID {
+			continue
+		}
+		return resp, nil
+	}
+}
+
+func executeWebKitCDPCommandOverConn(
+	ctx context.Context,
+	conn *websocket.Conn,
+	method string,
+	params json.RawMessage,
+	preEnableDomains []string,
+) (protocol.WebViewCDPCommandResult, error) {
+	nextID := 1
+	seenDomain := make(map[string]bool, len(preEnableDomains))
+	for _, rawDom := range preEnableDomains {
+		dom := strings.TrimSpace(rawDom)
+		if dom == "" || seenDomain[dom] {
+			continue
+		}
+		seenDomain[dom] = true
+		_, err := sendSingleWebKitCDPJSONRPC(ctx, conn, nextID, dom+".enable", json.RawMessage("{}"))
+		nextID++
+		if err != nil {
+			return protocol.WebViewCDPCommandResult{}, err
+		}
+	}
+
+	resp, err := sendSingleWebKitCDPJSONRPC(ctx, conn, nextID, method, params)
+	if err != nil {
+		return protocol.WebViewCDPCommandResult{}, err
+	}
+	if resp.Error != nil {
+		return protocol.WebViewCDPCommandResult{
+			Method:       method,
+			IsError:      true,
+			ErrorCode:    resp.Error.Code,
+			ErrorMessage: resp.Error.Message,
+		}, nil
+	}
+	if len(resp.Result) > maxWebKitCDPCommandResultBytes {
+		return protocol.WebViewCDPCommandResult{
+			Method:       method,
+			IsError:      true,
+			ErrorMessage: fmt.Sprintf("CDP result exceeded maximum size (%d bytes > %d bytes)", len(resp.Result), maxWebKitCDPCommandResultBytes),
+		}, nil
+	}
+	resCopy := bytes.TrimSpace(resp.Result)
+	if len(resCopy) == 0 {
+		resCopy = json.RawMessage("{}")
+	}
+	return protocol.WebViewCDPCommandResult{
+		Method:  method,
+		Result:  append(json.RawMessage(nil), resCopy...),
+		IsError: false,
+	}, nil
 }

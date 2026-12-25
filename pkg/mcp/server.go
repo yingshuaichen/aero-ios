@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,8 +20,9 @@ import (
 )
 
 const (
-	MCPProtocolVersion = "2024-11-05"
-	maxStdioLineBytes  = 32 << 20
+	MCPProtocolVersion        = "2024-11-05"
+	maxStdioLineBytes         = 32 << 20
+	maxPushFileBase64Decoded  = 20 << 20 // 20 MiB decoded cap (matches pull_file)
 )
 
 // Backend defines the iOS operations invoked by the built-in MCP Server.
@@ -97,7 +100,7 @@ type Server struct {
 // NewServer constructs an iOS MCP Server backed by `backend`.
 func NewServer(version string, backend Backend) *Server {
 	if strings.TrimSpace(version) == "" {
-		version = "0.3.1"
+		version = "0.3.3"
 	}
 	return &Server{
 		version: version,
@@ -246,7 +249,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 	if args == nil {
 		args = map[string]any{}
 	}
-	serial := strArg(args, "serial")
+	serial := firstNonEmptyStr(strArg(args, "serial"), strArg(args, "udid"), strArg(args, "deviceId"))
 
 	switch name {
 	case "list_devices":
@@ -377,12 +380,21 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if text == "" {
 			return errToolResult("text must not be empty")
 		}
+		expectedSnap := strArg(args, "expectedSnapshotId")
 		if ref := strArg(args, "ref"); ref != "" {
-			if _, err := s.backend.TapRef(ctx, serial, ref, strArg(args, "expectedSnapshotId")); err != nil {
+			if _, err := s.backend.TapRef(ctx, serial, ref, expectedSnap); err != nil {
 				if errors.Is(err, ios.ErrStaleSnapshot) {
 					return errToolResult("STALE_SNAPSHOT: " + err.Error())
 				}
 				return errToolResult(err.Error())
+			}
+		} else if expectedSnap != "" {
+			fresh, err := s.backend.DumpUI(ctx, serial)
+			if err != nil {
+				return errToolResult(err.Error())
+			}
+			if fresh.SnapshotID != expectedSnap {
+				return errToolResult(fmt.Sprintf("STALE_SNAPSHOT: expected %s, current is %s", expectedSnap, fresh.SnapshotID))
 			}
 		}
 		res, err := s.backend.ExecuteAction(ctx, protocol.AutomationActionPayload{
@@ -501,6 +513,63 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		}
 		return jsonToolResult(map[string]any{"path": dir, "entries": entries})
 
+	case "push_file":
+		localPath := strArg(args, "localPath")
+		b64 := firstNonEmptyStr(strArg(args, "base64"), strArg(args, "dataBase64"))
+		targetDir := firstNonEmptyStr(strArg(args, "targetDir"), strArg(args, "remoteDir"))
+		if targetDir != "" && (strings.Contains(targetDir, "..") || strings.ContainsAny(targetDir, "\x00\r\n")) {
+			return errToolResult("push_file targetDir must not contain '..' or control characters")
+		}
+		if localPath == "" && b64 == "" {
+			return errToolResult("push_file requires either `localPath` or `base64`")
+		}
+		if localPath != "" {
+			if strings.ContainsAny(localPath, "\x00\r\n") {
+				return errToolResult("push_file localPath must not contain control characters")
+			}
+			if info, statErr := os.Lstat(localPath); statErr == nil {
+				if !info.Mode().IsRegular() {
+					return errToolResult("push_file localPath must be a regular non-symlink file")
+				}
+			}
+			res, err := s.backend.PushFile(ctx, serial, localPath, targetDir)
+			if err != nil {
+				return errToolResult(err.Error())
+			}
+			return jsonToolResult(res)
+		}
+		if len(b64) > base64.StdEncoding.EncodedLen(maxPushFileBase64Decoded)+4 {
+			return errToolResult(fmt.Sprintf("push_file base64 payload exceeds maximum decoded size (%d bytes)", maxPushFileBase64Decoded))
+		}
+		decoded, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			return errToolResult("push_file invalid base64 payload: " + err.Error())
+		}
+		if len(decoded) > maxPushFileBase64Decoded {
+			return errToolResult(fmt.Sprintf("push_file decoded payload exceeds maximum size (%d bytes)", maxPushFileBase64Decoded))
+		}
+		fileName := strArg(args, "fileName")
+		if fileName == "" {
+			fileName = "upload.bin"
+		}
+		if fileName == "." || fileName == ".." || strings.Contains(fileName, "..") || strings.ContainsAny(fileName, `/\`+"\x00\r\n") {
+			return errToolResult(fmt.Sprintf("push_file invalid fileName %q", fileName))
+		}
+		tmpDir, err := os.MkdirTemp("", "aero-ios-mcp-push-*")
+		if err != nil {
+			return errToolResult("push_file create staging dir: " + err.Error())
+		}
+		defer os.RemoveAll(tmpDir)
+		stagedPath := filepath.Join(tmpDir, fileName)
+		if err := os.WriteFile(stagedPath, decoded, 0o600); err != nil {
+			return errToolResult("push_file stage decoded bytes: " + err.Error())
+		}
+		res, err := s.backend.PushFile(ctx, serial, stagedPath, targetDir)
+		if err != nil {
+			return errToolResult(err.Error())
+		}
+		return jsonToolResult(res)
+
 	case "pull_file":
 		remotePath := strArg(args, "remotePath")
 		if remotePath == "" {
@@ -510,10 +579,12 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if err != nil {
 			return errToolResult(err.Error())
 		}
+		encoded := base64.StdEncoding.EncodeToString(raw)
 		return jsonToolResult(map[string]any{
 			"remotePath": remotePath,
 			"sizeBytes":  len(raw),
-			"dataBase64": base64.StdEncoding.EncodeToString(raw),
+			"base64":     encoded,
+			"dataBase64": encoded,
 		})
 
 	case "list_crashes":
@@ -748,6 +819,22 @@ func buildToolCatalog() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "push_file",
+			Description: "Upload a local file (via `localPath`) or inline base64 payload (via `base64` + `fileName`, max 20 MiB) into the iOS Media AFC container.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"serial":    serialProp,
+					"udid":      map[string]any{"type": "string", "description": "Alias for serial (iOS UDID)"},
+					"deviceId":  map[string]any{"type": "string", "description": "Alias for serial (device ID)"},
+					"localPath": map[string]any{"type": "string", "description": "Local regular file path to upload (provide either localPath or base64)"},
+					"base64":    map[string]any{"type": "string", "description": "Optional base64-encoded file content when uploading inline without localPath (capped at 20 MiB)"},
+					"fileName":  map[string]any{"type": "string", "description": "Target filename when uploading via base64 (defaults to upload.bin)"},
+					"targetDir": map[string]any{"type": "string", "description": "Optional target directory in the iOS Media AFC container (defaults to /Downloads)"},
+				},
+			},
+		},
+		{
 			Name:        "pull_file",
 			Description: "Download a file from the iOS Media AFC container as base64.",
 			InputSchema: map[string]any{
@@ -847,6 +934,15 @@ func strArg(args map[string]any, key string) string {
 		return strings.TrimSpace(s)
 	}
 	return strings.TrimSpace(fmt.Sprintf("%v", v))
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func intArg(args map[string]any, key string) (int, bool) {

@@ -1,6 +1,6 @@
 {
   "name": "aero-ios-darwin-x64",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Precompiled aero-ios binary for macOS Intel (x64)",
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/yingshuaichen/aero-ios",
